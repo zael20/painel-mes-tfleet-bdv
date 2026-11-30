@@ -1188,6 +1188,9 @@ function renderAparelhos() {
         <option value="reboot">Reiniciar celular</option>
         <option value="sync">Sincronizar</option>
         <option value="update">Checar atualização</option>
+        <option value="remote_on">🖥 Acesso remoto: ligar host</option>
+        <option value="remote_off">🖥 Acesso remoto: encerrar</option>
+        <option value="remote_log">📋 Log de acesso remoto / admin</option>
         <option value="kiosk_on">Ligar quiosque</option>
         <option value="kiosk_off">Desligar quiosque</option>
         <option value="kiosk_apps">Apps do quiosque…</option>
@@ -1216,7 +1219,26 @@ function renderAparelhos() {
 }
 
 // comando remoto: grava config.cmd na linha do aparelho; o app executa 1x por id (ver Commands.java)
+const REMOTE_LOG_TYPES = ["acesso_remoto_pedido", "acesso_remoto_ativo", "acesso_remoto_falhou", "acesso_remoto_encerrado",
+  "quiosque_pausado", "quiosque_tentativa", "quiosque_senha_errada", "quiosque_admin_app", "quiosque_ligado", "quiosque_desligado"];
+async function showRemoteLog(id) {
+  const nome = fleet.find(x => x.device_id === id)?.device_name || id;
+  const { data, error } = await sb.from("events").select("ts,type,message").eq("device_id", id).in("type", REMOTE_LOG_TYPES).order("ts", { ascending: false }).limit(40);
+  if (error) { alert("Erro ao ler o log: " + error.message); return; }
+  const cor = t => /falhou|tentativa|errada/.test(t) ? "crit" : /ativo|ligado/.test(t) ? "good" : "warn";
+  let box = document.getElementById("remoteLogBox");
+  if (!box) { box = document.createElement("div"); box.id = "remoteLogBox"; box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px"; document.body.appendChild(box); }
+  const rows = (data || []).map(e => `<tr><td class="mono">${fmtTime(e.ts)}</td><td><span class="pill ${cor(e.type)}">${esc(e.type.replace(/_/g, " "))}</span></td><td>${esc(e.message || "")}</td></tr>`).join("");
+  box.innerHTML = `<div style="background:var(--card,#fff);color:inherit;max-width:900px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Log de acesso remoto / admin · ${esc(nome)}</b><button id="remoteLogClose">Fechar</button></div>
+    ${rows ? `<table class="aptable" style="margin-top:8px"><thead><tr><th>Quando</th><th>O quê</th><th>Detalhe</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">Nenhum registro ainda.</div>`}
+    <div class="aptype-note">pedido = você pediu · ativo = host ligado, pode conectar · falhou = a macro não ligou o host em 3 min · tentativa/senha errada = alguém tentou sair do quiosque.</div></div>`;
+  box.style.display = "flex";
+  box.onclick = ev => { if (ev.target === box || ev.target.id === "remoteLogClose") box.style.display = "none"; };
+}
+
 async function sendCmd(id, action) {
+  if (action === "remote_log") return showRemoteLog(id);
   const nome = fleet.find(x => x.device_id === id)?.device_name || id;
   const cur = Object.assign({}, deviceConfig[id] || {});
   const cfg = Object.assign({}, cur);
