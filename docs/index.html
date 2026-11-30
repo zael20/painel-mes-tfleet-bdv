@@ -1179,10 +1179,21 @@ function renderAparelhos() {
       <td class="mono">${fmtTime(s.ts)}</td>
       <td class="mono">${ago(s.ts)}</td>
       <td><span class="pill ${sig[0]}">${sig[1]}</span></td>
+      <td><select class="apcmd" data-id="${esc(s.device_id)}" ${dis} title="Comando remoto (o celular executa em até 1 min; precisa ser Device Owner)">
+        <option value="">${cfgOf(s.device_id).kiosk_on ? "🔒 quiosque" : "—"} · comando…</option>
+        <option value="clear_app">Limpar dados de um app…</option>
+        <option value="reboot">Reiniciar celular</option>
+        <option value="sync">Sincronizar</option>
+        <option value="update">Checar atualização</option>
+        <option value="kiosk_on">Ligar quiosque</option>
+        <option value="kiosk_off">Desligar quiosque</option>
+        <option value="kiosk_apps">Apps do quiosque…</option>
+        <option value="kiosk_pause">Pausar quiosque 30 min</option>
+      </select></td>
     </tr>`;
   }).join("");
   el.innerHTML = `<table class="aptable">
-      <thead><tr><th>Carro</th><th>Tipo</th><th>Versão do app</th><th>Última comunicação</th><th>Há</th><th>Sinal</th></tr></thead>
+      <thead><tr><th>Carro</th><th>Tipo</th><th>Versão do app</th><th>Última comunicação</th><th>Há</th><th>Sinal</th><th>Controle remoto</th></tr></thead>
       <tbody>${body}</tbody></table>
     <div class="aptype-note">Tablet ligado direto na alimentação do carro não "carrega" — marcando como Tablet ele sai dos alertas de carregador. ${mode === "live" ? "Salva sozinho ao trocar; o celular não precisa de nada." : "Conecte o Supabase para alterar."}</div>`;
   el.querySelectorAll(".aptype").forEach(sel => sel.addEventListener("change", async () => {
@@ -1196,6 +1207,37 @@ function renderAparelhos() {
     deviceConfig[id] = cfg;
     refresh();   // recarrega: tablet sai dos alertas de carregador (cartões, resumo e feed)
   }));
+  el.querySelectorAll(".apcmd").forEach(sel => sel.addEventListener("change", () => { const v = sel.value; sel.value = ""; if (v) sendCmd(sel.dataset.id, v); }));
+}
+
+// comando remoto: grava config.cmd na linha do aparelho; o app executa 1x por id (ver Commands.java)
+async function sendCmd(id, action) {
+  const nome = fleet.find(x => x.device_id === id)?.device_name || id;
+  const cur = Object.assign({}, deviceConfig[id] || {});
+  const cfg = Object.assign({}, cur);
+  let cmd = { action };
+  if (action === "clear_app") {
+    const pkg = prompt(`Pacote do app para APAGAR OS DADOS em ${nome} (o login do app terá que ser refeito):`, cur.clear_pkg || "");
+    if (!pkg) return;
+    cfg.clear_pkg = pkg.trim(); cmd.pkg = pkg.trim();
+  } else if (action === "kiosk_apps") {
+    const atual = (cur.kiosk_apps || []).join(", ");
+    const txt = prompt(`Apps liberados no quiosque de ${nome} (pacotes separados por vírgula):`, atual);
+    if (txt === null) return;
+    cfg.kiosk_apps = txt.split(",").map(x => x.trim()).filter(Boolean); cmd.action = "config";
+  } else if (action === "kiosk_on" || action === "kiosk_off") {
+    if (!confirm(`${action === "kiosk_on" ? "LIGAR" : "Desligar"} o quiosque em ${nome}?`)) return;
+    cfg.kiosk_on = action === "kiosk_on"; cmd.action = "config";
+  } else if (action === "kiosk_pause") {
+    cmd.min = 30;
+  } else if (!confirm(`Enviar "${action}" para ${nome}?`)) return;
+  cmd.id = String(Date.now());
+  cfg.cmd = cmd;
+  const { error } = await sb.from("device_config").upsert({ device_id: id, label: nome, config: cfg, updated_at: new Date().toISOString() });
+  if (error) { alert("Erro ao enviar: " + error.message); return; }
+  deviceConfig[id] = cfg;
+  alert(`Enviado para ${nome}. O celular executa em até 1 minuto (se estiver ligado e com internet). O resultado aparece na aba Eventos como "comando_remoto".`);
+  renderAparelhos();
 }
 
 // ------------------------------------------------------------------ aba eventos (contagem + drill-down)
