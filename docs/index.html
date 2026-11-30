@@ -1180,7 +1180,7 @@ function renderAparelhos() {
       <td class="mono">${ago(s.ts)}</td>
       <td><span class="pill ${sig[0]}">${sig[1]}</span></td>
       <td><select class="apcmd" data-id="${esc(s.device_id)}" ${dis} title="Comando remoto (o celular executa em até 1 min; precisa ser Device Owner)">
-        <option value="">${cfgOf(s.device_id).kiosk_on ? "🔒 quiosque" : "—"} · comando…</option>
+        <option value="">${cfgOf(s.device_id).kiosk_on ? "🔒 quiosque" : "—"}${cfgOf(s.device_id).kiosk_pin_lock ? " · senha travada" : ""} · comando…</option>
         <option value="clear_app">Limpar dados de um app…</option>
         <option value="reboot">Reiniciar celular</option>
         <option value="sync">Sincronizar</option>
@@ -1189,6 +1189,8 @@ function renderAparelhos() {
         <option value="kiosk_off">Desligar quiosque</option>
         <option value="kiosk_apps">Apps do quiosque…</option>
         <option value="kiosk_pause">Pausar quiosque 30 min</option>
+        <option value="pin_lock">Travar saída por senha (só a central libera)</option>
+        <option value="pin_unlock">Liberar saída por senha</option>
       </select></td>
     </tr>`;
   }).join("");
@@ -1228,6 +1230,10 @@ async function sendCmd(id, action) {
   } else if (action === "kiosk_on" || action === "kiosk_off") {
     if (!confirm(`${action === "kiosk_on" ? "LIGAR" : "Desligar"} o quiosque em ${nome}?`)) return;
     cfg.kiosk_on = action === "kiosk_on"; cmd.action = "config";
+  } else if (action === "pin_lock" || action === "pin_unlock") {
+    const trava = action === "pin_lock";
+    if (!confirm(trava ? `TRAVAR a saída por senha em ${nome}? O código no celular deixa de funcionar até você liberar aqui.` : `Liberar a saída por senha em ${nome}?`)) return;
+    cfg.kiosk_pin_lock = trava; cmd.action = "config";
   } else if (action === "kiosk_pause") {
     cmd.min = 30;
   } else if (!confirm(`Enviar "${action}" para ${nome}?`)) return;
