@@ -1,6 +1,9 @@
 {
-  "versionCode": 16,
-  "versionName": "0.6.3",
+  "versionCode": 26,
+  "versionName": "0.8.0",
   "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/monitor-frota.apk",
-  "notes": "Corrige a posicao com o carro PARADO: GPS agora atualiza por tempo (15s), nao so por movimento; usa tambem o provedor FUSED. Mostra a posicao na tela do app. Usa atualizacao-rota.sql."
+  "notes": "Versao oficial: quiosque com senha (trava pela central), comandos remotos (reiniciar/limpar/instalar app, reiniciar celular), acesso remoto via RustDesk, apps auxiliares. Recursos novos so funcionam em celular Device Owner; nos demais nada muda.",
+  "apps": [
+    {"pkg": "com.carriez.flutter_hbb", "name": "RustDesk (host)", "versionCode": 2071, "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/rustdesk-1.5.3-aarch64.apk"}
+  ]
 }
