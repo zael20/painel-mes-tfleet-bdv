@@ -600,7 +600,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrill();});
   el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDrill(id);}});});
 
 /* ---------- gestão de acessos ---------- */
-const PAINEIS=[
+let PAINEIS=[
   ['monitor','Monitor Frota','ver: indicadores e carros · editar: salvar configurações dos celulares'],
   ['vistoria','Vistorias','ver: vistorias feitas, carros e dashboard · editar: fazer vistoria'],
   ['ocorrencias','Ocorrências','ver: lista e indicadores · editar: resolver, descartar, reabrir'],
@@ -610,7 +610,20 @@ const PAINEIS=[
   ['solicitacoes','Demandas','ver: acompanhar os pedidos · editar: criar, enviar e-mail e atualizar'],
   ['bi','BI da Frota','ver: painéis do BI · editar: cercas dos turnos e quais painéis aparecem'],
   ['eventos','Eventos','ver: lista de eventos e justificativas · editar: destinatários, quem recebe o quê, tipos, aceitar/devolver']];
-const NOME_P=Object.fromEntries(PAINEIS.map(p=>[p[0],p[1]]).concat([['central','Central']]));
+let NOME_P=Object.fromEntries(PAINEIS.map(p=>[p[0],p[1]]).concat([['central','Central']]));
+/* lista de painéis vem do Supabase (central_paineis). Cartão novo com data-p novo entra sozinho na lista. */
+function gCartoes(){const m={};document.querySelectorAll('#cards .card[data-p]').forEach(c=>{const id=c.dataset.p,t=(c.querySelector('.t')||{}).textContent||id;
+  (m[id]=m[id]||[]).push(t.trim());});return m;}
+function gUsarPaineis(L){if(!Array.isArray(L)||!L.length)return;const cs=gCartoes();
+  PAINEIS=L.map(x=>{const v=(cs[x.id]||[]).filter(t=>t!==x.titulo);return [x.id,x.titulo,(x.dica||'')+(v.length?(x.dica?' · ':'')+'vale também para: '+v.join(', '):'')];});
+  NOME_P=Object.fromEntries(PAINEIS.map(p=>[p[0],p[1]]).concat([['central','Central']]));}
+async function gSincPaineis(){
+  const cs=gCartoes(),conhec=new Set(PAINEIS.map(x=>x[0]));
+  const novos=Object.keys(cs).filter(id=>!conhec.has(id)).map(id=>({id,titulo:cs[id][0]}));
+  try{if(novos.length){const r=await TFA.rpc('acesso_paineis_sincronizar',{p_auth:GAUTH,p_paineis:novos});gUsarPaineis(r&&r.paineis);}
+    else gUsarPaineis(await TFA.rpc('acesso_paineis',{}));}
+  catch(e){/* SQL central-paineis.sql ainda não rodado: fica a lista fixa */}
+}
 let GAUTH=null, gPessoas=[], gEdId=null, gLog=[];
 const $g=id=>document.getElementById(id);
 function gMsg(id,t,cls){const e=$g(id);e.textContent=t||'';e.className='gmsg'+(cls?' '+cls:'');}
@@ -640,6 +653,7 @@ document.querySelector('#gest .gtabs').addEventListener('click',e=>{
 async function gCarregar(){
   $g('gAuth').classList.add('hidden');$g('gMain').classList.remove('hidden');
   $g('gLista').innerHTML='<div class="loading">Carregando…</div>';
+  await gSincPaineis();
   try{gPessoas=await TFA.rpc('acessos_lista',{p_auth:GAUTH})||[];}
   catch(e){$g('gLista').innerHTML='<div class="empty">Não consegui carregar: '+esc(e.message)+'</div>';return;}
   const sel=$g('lPessoa'),cur=sel.value;
