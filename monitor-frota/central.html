@@ -132,6 +132,7 @@ table.perm td,table.perm th{padding:9px 10px}
 table.perm td.c,table.perm th.c{text-align:center;width:80px}
 table.perm input{width:20px;height:20px}
 .ph-hint{color:var(--muted);font-size:12px}
+.abas{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}.abas label{display:inline-flex;gap:5px;align-items:center;font-size:12.5px;color:var(--muted)}.abas.off{opacity:.45}
 .chk{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:14px}
 .chk input{width:20px;height:20px}
 .plist .pi{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
@@ -335,6 +336,10 @@ table.log td{vertical-align:top}
           <div class="row2">
             <label class="fld"><span id="gSenhaLbl">Senha (a pessoa digita só ela para entrar)</span><input id="gSenha" maxlength="40" autocomplete="off" placeholder="mín. 4 caracteres"></label>
             <button class="btn" id="gGerar" type="button" style="margin-bottom:10px">Gerar senha</button>
+          </div>
+          <div class="row2">
+            <label class="fld">Celular (WhatsApp, com DDD)<input id="gCel" inputmode="tel" maxlength="20" autocomplete="off" placeholder="91 98888-7777"></label>
+            <label class="chk" style="margin-bottom:10px"><input type="checkbox" id="gZap" checked> Mandar a senha e o link da Central no WhatsApp ao salvar</label>
           </div>
           <table class="perm">
             <thead><tr><th>Painel</th><th class="c">Ver</th><th class="c">Editar</th></tr></thead>
@@ -615,7 +620,7 @@ let NOME_P=Object.fromEntries(PAINEIS.map(p=>[p[0],p[1]]).concat([['central','Ce
 function gCartoes(){const m={};document.querySelectorAll('#cards .card[data-p]').forEach(c=>{const id=c.dataset.p,t=(c.querySelector('.t')||{}).textContent||id;
   (m[id]=m[id]||[]).push(t.trim());});return m;}
 function gUsarPaineis(L){if(!Array.isArray(L)||!L.length)return;const cs=gCartoes();
-  PAINEIS=L.map(x=>{const v=(cs[x.id]||[]).filter(t=>t!==x.titulo);return [x.id,x.titulo,(x.dica||'')+(v.length?(x.dica?' · ':'')+'vale também para: '+v.join(', '):'')];});
+  PAINEIS=L.map(x=>{const v=(cs[x.id]||[]).filter(t=>t!==x.titulo);return [x.id,x.titulo,(x.dica||'')+(v.length?(x.dica?' · ':'')+'vale também para: '+v.join(', '):''),x.abas||[]];});
   NOME_P=Object.fromEntries(PAINEIS.map(p=>[p[0],p[1]]).concat([['central','Central']]));}
 async function gSincPaineis(){
   const cs=gCartoes(),conhec=new Set(PAINEIS.map(x=>x[0]));
@@ -661,7 +666,7 @@ async function gCarregar(){
   if(!gPessoas.length){$g('gLista').innerHTML='<div class="empty">Nenhum acesso criado ainda. Toque em <b>+ Novo acesso</b>. Comece pelo seu, marcando Administrador.</div>';return;}
   $g('gLista').innerHTML=gPessoas.map(p=>{
     const chips=p.admin?'<span class="pill alta">administrador</span>':PAINEIS.filter(x=>(p.perms[x[0]]||[]).length).map(x=>{
-      const l=p.perms[x[0]];return '<span class="pill mut">'+x[1]+': '+(l.includes('ver')&&l.includes('editar')?'ver e editar':l.includes('editar')?'editar':'ver')+'</span>';}).join('')||'<span class="pill mut">nenhum painel</span>';
+      const l=p.perms[x[0]],ab=p.perms['abas:'+x[0]];return '<span class="pill mut">'+x[1]+': '+(l.includes('ver')&&l.includes('editar')?'ver e editar':l.includes('editar')?'editar':'ver')+(ab?' ('+ab.length+' aba'+(ab.length>1?'s':'')+')':'')+'</span>';}).join('')||'<span class="pill mut">nenhum painel</span>';
     return '<div class="pi" data-id="'+p.id+'"><div><div class="nm">'+esc(p.nome)+(p.ativo?'':' <span class="pill nok">bloqueado</span>')+'</div><div class="chips">'+chips+'</div></div>'+
       '<div class="rt">'+(p.ultimo_acesso?'último acesso<br>'+fmtDH(p.ultimo_acesso):'nunca entrou')+'</div></div>';}).join('');
 }
@@ -676,22 +681,37 @@ function gEditar(id){
   $g('gExcluir').classList.toggle('hidden',!p);
   $g('gPerm').innerHTML=PAINEIS.map(x=>{const l=(p&&p.perms[x[0]])||[];
     return '<tr><td><b>'+x[1]+'</b><div class="ph-hint">'+x[2]+'</div></td><td class="c"><input type="checkbox" data-p="'+x[0]+'" data-n="ver" '+(l.includes('ver')?'checked':'')+' aria-label="'+x[1]+' ver"></td>'+
-      '<td class="c"><input type="checkbox" data-p="'+x[0]+'" data-n="editar" '+(l.includes('editar')?'checked':'')+' aria-label="'+x[1]+' editar"></td></tr>';}).join('');
+      '<td class="c"><input type="checkbox" data-p="'+x[0]+'" data-n="editar" '+(l.includes('editar')?'checked':'')+' aria-label="'+x[1]+' editar"></td></tr>'+gAbasHtml(x,p);}).join('');
+  gAbasLig();$g('gCel').value=p&&p.celular?p.celular:'';$g('gZap').checked=!p;
   gMsg('gEdMsg','');$g('gEd').scrollIntoView({behavior:'smooth',block:'start'});$g('gNome').focus({preventScroll:true});
 }
+/* abas de cada painel: sem marcar nada diferente = todas (inclusive abas novas) */
+function gAbasHtml(x,p){const A=x[3]||[];if(!A.length)return '';const L=p&&p.perms['abas:'+x[0]];
+  return '<tr class="abarow" data-ap="'+x[0]+'"><td colspan="3"><div class="ph-hint">Abas que pode ver em '+esc(x[1])+':</div><div class="abas">'+
+    A.map(a=>'<label><input type="checkbox" data-aba="'+x[0]+'" value="'+esc(a.id)+'" '+(!L||L.includes(a.id)?'checked':'')+'> '+esc(a.titulo)+'</label>').join('')+'</div></td></tr>';}
+function gAbasLig(){document.querySelectorAll('#gPerm tr.abarow').forEach(r=>{const p=r.dataset.ap;
+  const on=()=>!!document.querySelector('#gPerm input[data-p="'+p+'"]:checked');r.querySelector('.abas').classList.toggle('off',!on());});}
+$g('gPerm').addEventListener('change',gAbasLig);
 $g('gNovo').addEventListener('click',()=>gEditar(null));
 $g('gCancelar').addEventListener('click',()=>{$g('gEd').classList.add('hidden');});
 $g('gGerar').addEventListener('click',()=>{const a=new Uint32Array(1);crypto.getRandomValues(a);$g('gSenha').value=String(100000+a[0]%900000);});
 $g('gSalvar').addEventListener('click',async()=>{
-  const perms={};document.querySelectorAll('#gPerm input:checked').forEach(i=>{(perms[i.dataset.p]=perms[i.dataset.p]||[]).push(i.dataset.n);});
+  const perms={};document.querySelectorAll('#gPerm input[data-p]:checked').forEach(i=>{(perms[i.dataset.p]=perms[i.dataset.p]||[]).push(i.dataset.n);});
+  for(const x of PAINEIS){if(!(x[3]||[]).length||!perms[x[0]])continue;
+    const c=[...document.querySelectorAll('#gPerm input[data-aba="'+x[0]+'"]:checked')].map(i=>i.value);
+    if(!c.length){gMsg('gEdMsg','Marque pelo menos uma aba em '+x[1]+' (ou desmarque o painel).','err');return;}
+    if(c.length<x[3].length)perms['abas:'+x[0]]=c;}
+  const cel=$g('gCel').value.trim(),zap=$g('gZap').checked;
   const nome=$g('gNome').value.trim(),senha=$g('gSenha').value.trim();
   if(nome.length<3){gMsg('gEdMsg','Informe o nome completo.','err');return;}
   if(!gEdId&&!senha){gMsg('gEdMsg','Defina a senha (ou toque em Gerar senha).','err');return;}
   if(!$g('gAdmin').checked&&!Object.keys(perms).length&&!confirm('Nenhum painel marcado: a pessoa entra na Central mas não vê nada. Salvar assim?'))return;
   $g('gSalvar').disabled=true;gMsg('gEdMsg','Salvando…');
-  try{await TFA.rpc('acesso_salvar',{p_auth:GAUTH,p_id:gEdId,p_nome:nome,p_senha:senha||null,p_perms:perms,p_admin:$g('gAdmin').checked,p_ativo:$g('gAtivo').checked});
+  if(zap&&senha&&!cel.replace(/\D/g,'')){gMsg('gEdMsg','Coloque o celular para mandar no WhatsApp (ou desmarque a opção).','err');return;}
+  try{const id=await TFA.rpc('acesso_salvar',{p_auth:GAUTH,p_id:gEdId,p_nome:nome,p_senha:senha||null,p_perms:perms,p_admin:$g('gAdmin').checked,p_ativo:$g('gAtivo').checked,p_celular:cel||null});
+    let zmsg='';if(zap&&senha){try{await TFA.rpc('acesso_whats',{p_auth:GAUTH,p_id:id,p_senha:senha});zmsg='<br>💬 Senha e link da Central na fila do WhatsApp (sai em até 1 min).';}catch(e){zmsg='<br>💬 WhatsApp não foi: '+esc(e.message);}}
     $g('gEd').classList.add('hidden');await gCarregar();
-    if(senha){$g('gLista').insertAdjacentHTML('beforebegin','<div class="gmsg ok" id="gSenhaAviso">Salvo. Passe esta senha para <b>'+esc(nome)+'</b> (ela não aparece de novo depois):<br><span class="senha-nova">'+esc(senha)+'</span></div>');
+    if(senha){$g('gLista').insertAdjacentHTML('beforebegin','<div class="gmsg ok" id="gSenhaAviso">Salvo. Passe esta senha para <b>'+esc(nome)+'</b> (ela não aparece de novo depois):<br><span class="senha-nova">'+esc(senha)+'</span>'+zmsg+'</div>');
       const old=document.querySelectorAll('#gSenhaAviso');if(old.length>1)old[0].remove();}
   }catch(e){gMsg('gEdMsg',e.message,'err');}
   finally{$g('gSalvar').disabled=false;}
@@ -707,7 +727,7 @@ function aparelho(ua){if(!ua)return '';const so=/Android/i.test(ua)?'Android':/i
   const nv=/SamsungBrowser/i.test(ua)?'Samsung':/Edg\//i.test(ua)?'Edge':/Chrome\//i.test(ua)?'Chrome':/Firefox/i.test(ua)?'Firefox':/Safari/i.test(ua)?'Safari':'';
   return [so,nv].filter(Boolean).join(' · ')||ua.slice(0,40);}
 function permTxt(o){const ks=Object.keys(o||{}).filter(k=>(o[k]||[]).length);if(!ks.length)return 'nenhum painel';
-  return ks.map(k=>(NOME_P[k]||k)+': '+(o[k].includes('ver')&&o[k].includes('editar')?'ver e editar':o[k].includes('editar')?'editar':'ver')).join(' · ');}
+  return ks.map(k=>k.startsWith('abas:')?(NOME_P[k.slice(5)]||k.slice(5))+' só as abas: '+o[k].join(', '):(NOME_P[k]||k)+': '+(o[k].includes('ver')&&o[k].includes('editar')?'ver e editar':o[k].includes('editar')?'editar':'ver')).join(' · ');}
 function vtxt(v,k){if(v==null)return '—';if(k==='perms'&&typeof v==='object')return permTxt(v);if(v===true)return 'sim';if(v===false)return 'não';
   if(typeof v==='object')return JSON.stringify(v);return String(v);}
 function difHtml(r){

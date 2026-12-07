@@ -137,7 +137,22 @@
   // ---------------------------------------------------------------- ajustes por painel
   // Usam nomes do código de cada painel (index.html, vistoria/index.html, lotacao.html).
   // Se um painel mudar esses nomes, o ajuste deixa de valer mas o painel continua abrindo.
+  // abas liberadas: sem a chave "abas:<painel>" = todas
+  function abaOk(s, painel, aba) {
+    if (!s || s.admin) return true;
+    var L = s.perms && s.perms["abas:" + painel];
+    return !L || L.indexOf(aba) >= 0;
+  }
+  var trocaMon = null;
   function ajustarMonitor(s) {
+    var okM = [];
+    document.querySelectorAll("#tabs [data-view]").forEach(function (b) {
+      var ok = abaOk(s, "monitor", b.dataset.view); b.hidden = !ok; if (ok) okM.push(b.dataset.view); });
+    if (okM.length && typeof window.switchView === "function") {
+      if (!trocaMon) trocaMon = window.switchView;
+      window.switchView = function (v) { return trocaMon(okM.indexOf(v) >= 0 ? v : okM[0]); };
+      try { if (typeof curView !== "undefined" && okM.indexOf(curView) < 0) window.switchView(okM[0]); } catch (e) {}
+    }
     try { if (typeof unlocked !== "undefined" && !unlocked) {   // dispensa o 8015 do Monitor
       unlocked = true; var d = document.getElementById("dlgLogin"); if (d && d.open) d.close();
       if (typeof init === "function") init(); } } catch (e) {}
@@ -154,6 +169,7 @@
     if (vV) ok.push("carros", "dash");
     if (oV) ok.push("oc");
     if (vE) ok.push("enviadas");
+    ok = ok.filter(function (v) { return v === "oc" || abaOk(s, "vistoria", v); });
     if (!ok.length) return;
     document.querySelectorAll("#tabs button[data-view]").forEach(function (b) { b.hidden = ok.indexOf(b.dataset.view) < 0; });
     if (typeof window.switchView === "function") {
@@ -176,6 +192,7 @@
     var ok = [];
     if (lV || lE) ok.push("ocup", "fora");
     if (lE) ok.push("cad", "resp");
+    ok = ok.filter(function (t) { return abaOk(s, "lotacao", t); });
     if (tV) ok.push("otim");
     var tabs = document.querySelectorAll(".tabs button[data-tab]");
     tabs.forEach(function (b) { b.hidden = ok.indexOf(b.dataset.tab) < 0; });
