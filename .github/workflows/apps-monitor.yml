@@ -1,0 +1,21 @@
+name: Apps do Monitor (lista automatica)
+on:
+  push:
+    branches: [main]
+    paths: ['monitor-frota/app/apps/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  lista:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q aapt
+      - run: python3 .github/scripts/apps_manifest.py
+      - name: Salvar latest.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898732+github-actions[bot]@users.noreply.github.com"
+          git add monitor-frota/app/latest.json docs/app/latest.json
+          git diff --cached --quiet || (git commit -m "Apps do Monitor: lista atualizada" && git push)
