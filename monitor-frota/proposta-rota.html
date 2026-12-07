@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proposta de mudança de rota</title>
+<link rel="stylesheet" href="leaflet.css">
+<style>
+:root { --ink: #17212b; --muted: #5b6875; --line: #d8dee4; --bg: #f4f6f8; --panel: #fff; --accent: #0d6c8c; --good: #1d7a46; --crit: #b3261e; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+header { padding: 16px 20px 8px; } h1 { margin: 0; font-size: 20px; } .muted { color: var(--muted); }
+main { padding: 0 20px 30px; max-width: 1200px; margin: 0 auto; }
+.bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.btn { font: 600 14px inherit; font-family: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--accent); background: #e0eff4; color: var(--accent); cursor: pointer; }
+.btn.on { background: var(--accent); color: #fff; }
+#mapa { height: 560px; border-radius: 8px; border: 1px solid var(--line); }
+.leg { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); margin: 6px 0 12px; } .leg i { display: inline-block; width: 22px; height: 4px; vertical-align: middle; margin-right: 5px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+.card .tt { font-weight: 700; margin-bottom: 4px; }
+pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+.msg { padding: 30px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header><h1 id="tit">Proposta de mudança de rota</h1><div class="muted" id="sub"></div></header>
+<main>
+  <div id="corpo"><div class="msg">Carregando…</div></div>
+</main>
+<script src="leaflet.js"></script>
+<script>
+"use strict";
+const CONFIG = { url: "https://orhuxmsrdnugpogvtnbg.supabase.co", key: "sb_publishable_Hu4Ns0jDTesWzDmVseAl_Q_ubCJa5wL" };
+const MAPTILER_KEY = "G2MUHW7Q8hatR3VYbHUz";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const f1 = n => n == null ? "–" : (+n).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+const dBR = d => d ? d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4) : "–";
+let D = null, mapa = null, cam = null, ver = "os2";
+
+async function carrega() {
+  const id = new URLSearchParams(location.search).get("id");
+  if (!id) { $("#corpo").innerHTML = '<div class="msg">Link sem o número da proposta.</div>'; return; }
+  try {
+    const r = await fetch(CONFIG.url + "/rest/v1/rpc/otim_proposta", { method: "POST", headers: { apikey: CONFIG.key, Authorization: "Bearer " + CONFIG.key, "Content-Type": "application/json" }, body: JSON.stringify({ p_id: id }) });
+    if (!r.ok) throw new Error(await r.text());
+    const j = await r.json(); if (!j) throw new Error("proposta não encontrada");
+    D = j.dados; $("#tit").textContent = j.titulo || "Proposta de mudança de rota";
+    $("#sub").textContent = `Criada em ${new Date(j.criado_em).toLocaleString("pt-BR")} · sentido ${D.sentido} · embarques de ${dBR(D.periodo[0])} a ${dBR(D.periodo[1])} · simulação para conferir com a operação`;
+    monta();
+  } catch (e) { $("#corpo").innerHTML = `<div class="msg">Não abriu a proposta: ${esc(e.message)}</div>`; }
+}
+function monta() {
+  $("#corpo").innerHTML = `<div class="bar"><b>Mostrar:</b>
+      <button class="btn" data-v="antes">Antes</button><button class="btn" data-v="depois">Depois</button><button class="btn on" data-v="os2">Antes e depois</button></div>
+    <div id="mapa"></div>
+    <div class="leg"><span><i style="background:repeating-linear-gradient(90deg,#9aa5b1 0 6px,transparent 6px 11px)"></i>ANTES (traçado)</span><span><i style="background:#e6194b;height:5px"></i>DEPOIS (cor da rota)</span>
+      <span>○ parada antes</span><span>● parada depois</span><span><i style="background:#ff9f1a"></i>parada que mudou de lugar (antes → depois)</span><span><i style="background:repeating-linear-gradient(90deg,#ff9f1a 0 4px,transparent 4px 8px)"></i>passageiros movidos → parada da nova rota</span></div>
+    <div class="cards">${D.rotas.map(r => `<div class="card" style="border-top:4px solid ${r.cor}"><div class="tt">${esc(r.linha)} · ${esc(r.sentido)}</div>
+      <div>Traçado: ${f1(r.km[0])} km → <b>${f1(r.km[1])} km</b></div>
+      <div>Tempo estimado: <b>${Math.abs(r.dMin) < 0.5 ? "sem mudança" : r.dMin < 0 ? Math.round(-r.dMin) + " min a menos" : Math.round(r.dMin) + " min a mais"}</b></div>
+      <div>Passageiros por viagem: ${f1(r.carga[0])} → <b>${f1(r.carga[1])}</b></div>
+      <div>Vagas até ${D.cap}: ${r.vagas[0] ?? "–"} → <b>${r.vagas[1] ?? "–"}</b></div>
+      <div>Paradas: ${r.antes.paradas.length} → <b>${r.depois.paradas.length}</b></div>
+      ${r.longeDia ? `<div style="color:var(--crit)">⚠ ~${f1(r.longeDia)} pessoa(s)/dia a mais de 500 m a pé</div>` : ""}</div>`).join("")}</div>
+    <h3>Resumo</h3><pre>${esc(D.texto)}</pre>`;
+  document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { ver = b.dataset.v; document.querySelectorAll("[data-v]").forEach(x => x.classList.toggle("on", x === b)); desenha(false); });
+  mapa = L.map("mapa", { preferCanvas: true });
+  mapa.attributionControl.setPrefix(false);
+  const sat = L.tileLayer("https://api.maptiler.com/maps/satellite/256/{z}/{x}/{y}.jpg?key=" + MAPTILER_KEY, { maxZoom: 20, attribution: "© MapTiler © OpenStreetMap" });
+  const ruas = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" });
+  sat.addTo(mapa); let falhas = 0; sat.on("tileerror", () => { if (++falhas === 6 && mapa.hasLayer(sat)) { mapa.removeLayer(sat); ruas.addTo(mapa); } });
+  L.control.layers({ "Satélite": sat, "Ruas": ruas }, null, { position: "topright" }).addTo(mapa);
+  desenha(true);
+}
+function desenha(ajusta) {
+  if (cam) mapa.removeLayer(cam);
+  cam = L.featureGroup().addTo(mapa);
+  const antes = ver !== "depois", depois = ver !== "antes", foco = [];
+  for (const r of D.rotas) {
+    if (antes) {
+      L.polyline(r.antes.pontos, { color: ver === "antes" ? r.cor : "#9aa5b1", weight: 4, opacity: .9, dashArray: ver === "antes" ? null : "7 6" }).bindTooltip(esc(r.linha) + " · ANTES").addTo(cam);
+      for (const s of r.antes.paradas) L.circleMarker([s.lat, s.lon], { radius: 6, color: r.cor, weight: 3, fillColor: "#fff", fillOpacity: ver === "antes" ? 1 : .3 })
+        .bindTooltip(`ANTES · ${esc(s.endereco || "parada")}${s.horario ? " · " + esc(s.horario) : ""}`).addTo(cam);
+    }
+    if (depois) {
+      L.polyline(r.depois.pontos, { color: "#fff", weight: 8, opacity: .6 }).addTo(cam);
+      L.polyline(r.depois.pontos, { color: r.cor, weight: 5 }).bindTooltip(esc(r.linha) + " · DEPOIS").addTo(cam);
+      for (const s of r.depois.paradas) {
+        const mudou = s.o && (Math.abs(s.o[0] - s.lat) > 1e-4 || Math.abs(s.o[1] - s.lon) > 1e-4);
+        if (mudou && ver === "os2") L.polyline([s.o, [s.lat, s.lon]], { color: "#ff9f1a", weight: 4 }).bindTooltip("parada mudou de lugar").addTo(cam);
+        L.circleMarker([s.lat, s.lon], { radius: 7, color: "#fff", weight: 2, fillColor: s.nova ? "#30a46c" : mudou ? "#ff9f1a" : r.cor, fillOpacity: 1 })
+          .bindTooltip(`DEPOIS · ${s.nova ? "PARADA NOVA" : esc(s.endereco || "parada")}${mudou ? " (mudou de lugar)" : ""}`).addTo(cam);
+      }
+    }
+    foco.push(...r.antes.paradas.map(s => [s.lat, s.lon]), ...r.depois.paradas.map(s => [s.lat, s.lon]));
+  }
+  if (depois) for (const m of D.movidos || []) {
+    if (m.parada) L.polyline([[m.lat, m.lon], m.parada], { color: m.ape > 500 ? "#e5484d" : "#ff9f1a", weight: 2, dashArray: "5 5" }).addTo(cam);
+    L.circleMarker([m.lat, m.lon], { radius: Math.min(6 + Math.sqrt(m.pessoas) * 3, 16), color: "#fff", weight: 2, fillColor: m.cor, fillOpacity: .9 })
+      .bindTooltip(`${m.pessoas} pessoa(s) (~${f1(m.dia)}/dia): ${esc(m.de)} → <b>${esc(m.para)}</b><br>${m.ape} m a pé até a parada`).addTo(cam);
+    foco.push([m.lat, m.lon]);
+  }
+  if (ajusta) {
+    let f = foco;
+    if (f.length > 2) { const md = k => f.map(x => x[k]).sort((a, b) => a - b)[Math.floor(f.length / 2)], c = L.latLng(md(0), md(1)); const p = f.filter(x => c.distanceTo(x) < 8000); if (p.length) f = p; }
+    if (f.length) mapa.fitBounds(L.latLngBounds(f).pad(.15), { maxZoom: 16 }); else mapa.setView([-2.99, -47.36], 13);
+  }
+}
+carrega();
+</script>
+</body>
+</html>
