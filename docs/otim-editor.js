@@ -79,7 +79,7 @@
     ED.ativo = true; ED.aviso = ""; $("#oEdBt").classList.add("on"); $("#oEdBt").textContent = "✏️ Sair do modo edição";
     if (!otimEmb) { otimEmb = true; $("#oEmb").checked = true; $("#oEmbBar").hidden = false; }
     await embLoad();
-    $("#oEmbInfo").textContent = embPerTxt() + ": embarques do período no modo edição (número no círculo = pessoas por dia).";
+    $("#oEmbInfo").textContent = embPerTxt() + ": embarques do período no modo edição (número no círculo = pessoas diferentes).";
     ED.per = embPeriodo().join("|");
     chave = "otim_ed|" + rts.map(r => r.id).sort().join(",") + "|" + embPeriodo().join("|");
     R = rts.map((rt, i) => ({ id: rt.id, linha: rt.linha, linhaBdv: rt.linhaBdv || rt.linha, sentido: rt.sentido, rt,
@@ -91,11 +91,20 @@
     for (const e of embL || []) {
       const r = R.find(x => Otim.solta(x.linhaBdv) === Otim.solta(e.linha) || Otim.solta(x.linha) === Otim.solta(e.linha)); if (!r || e.sentido !== r.sentido) continue;
       const k = r.id + "|" + Math.round(e.lat * 1000) + ":" + Math.round(e.lon * 1000);
-      let p = M.get(k); if (!p) M.set(k, p = { id: k, rota: r.id, dest: r.id, lat: e.lat, lon: e.lon, pessoas: 0, vezes: 0, dias: 0, hora: e.hora, _v: 0 });
-      p.pessoas += e.pessoas; p.vezes += e.vezes; p.dias = Math.max(p.dias, e.dias);
+      let p = M.get(k); if (!p) M.set(k, p = { id: k, rota: r.id, dest: r.id, linha: e.linha, sentido: r.sentido, lat: e.lat, lon: e.lon, pessoas: 0, vezes: 0, dias: 0, hora: e.hora, hmin: e.hora_min, hmax: e.hora_max, por: {}, _v: 0 });
+      p.pessoas += e.pessoas; p.vezes += e.vezes; p.dias = Math.max(p.dias, e.dias); p.por[e.situacao] = (p.por[e.situacao] || 0) + e.pessoas;
+      if (e.hora_min < p.hmin) p.hmin = e.hora_min; if (e.hora_max > p.hmax) p.hmax = e.hora_max;
       if (e.vezes > p._v) { p._v = e.vezes; p.lat = e.lat; p.lon = e.lon; p.hora = e.hora; }
     }
     P = [...M.values()];
+    // embarque longe do bairro da rota (ex.: GPS lido na mina ou na estrada) não é ponto de coleta: fica fora do mapa
+    for (const r of R) {
+      const ps = P.filter(p => p.rota === r.id); r.foraArea = 0;
+      if (ps.length < 3) continue;
+      const md = k => ps.map(p => p[k]).sort((a, b) => a - b)[Math.floor(ps.length / 2)], c = [md("lat"), md("lon")];
+      for (const p of ps) if (dist([p.lat, p.lon], c) > 8000) { p.fora = true; r.foraArea += p.pessoas; }
+    }
+    P = P.filter(p => !p.fora);
     for (const r of R) {
       const ps = P.filter(p => p.rota === r.id);
       r.dias = Math.max(1, ...ps.map(p => p.dias));
@@ -199,9 +208,9 @@
     for (const p of P.slice().sort((a, b) => a.dia - b.dia)) {
       const d = porId(p.dest), a = aPe(d, [p.lat, p.lon]), longe = a.d > LIM, movido = p.dest !== p.rota;
       if (movido && a.s) L.polyline([[p.lat, p.lon], [a.s.lat, a.s.lon]], { color: longe ? "#e5484d" : "#ff9f1a", weight: 2, dashArray: "5 5" }).addTo(g);
-      const tam = Math.round(Math.min(16 + Math.sqrt(p.dia) * 7, 38));
-      L.marker([p.lat, p.lon], { zIndexOffset: 1000, interactive: modo === "mover", icon: L.divIcon({ className: "", iconSize: [tam, tam], iconAnchor: [tam / 2, tam / 2],
-        html: `<div class="emb-pt" style="width:${tam}px;height:${tam}px;background:${d.cor};${longe ? "border:3px solid #e5484d;" : ""}${movido ? "outline:2px dashed #ff9f1a;outline-offset:1px;" : ""}">${f1(p.dia)}</div>` }) })
+      const tam = Math.round(Math.min(20 + Math.sqrt(p.pessoas) * 6, 42));
+      L.marker([p.lat, p.lon], { zIndexOffset: 1000, interactive: modo === "mover" || modo === "linha", icon: L.divIcon({ className: "", iconSize: [tam, tam], iconAnchor: [tam / 2, tam / 2],
+        html: `<div class="emb-pt" style="width:${tam}px;height:${tam}px;background:${d.cor};${longe ? "border:3px solid #e5484d;" : ""}${movido ? "outline:2px dashed #ff9f1a;outline-offset:1px;" : ""}">${p.pessoas}</div>` }) })
         .bindPopup(() => popupPonto(p)).addTo(g);
     }
     if (tmp.length) {
@@ -211,7 +220,7 @@
     painel(C);
     $("#oLeg").innerHTML = `<span><i style="background:#888;height:4px"></i>traçado (cor da rota; grosso = rota ativa)</span><span><i style="background:repeating-linear-gradient(90deg,#888 0 2px,transparent 2px 8px);height:4px"></i>rota REALIZADA (GPS do Monitor)</span>` +
       `<span><i style="background:repeating-linear-gradient(90deg,#9aa5b1 0 6px,transparent 6px 12px);height:4px"></i>traçado original (quando mexido)</span><span><i class="pt" style="background:#fff;border:3px solid #888"></i>parada</span>` +
-      `<span><i class="pt" style="background:#888;border:2px solid #fff"></i>embarque (nº = pessoas/dia, cor = rota onde vai embarcar)</span><span><i class="pt" style="background:#888;outline:2px dashed #ff9f1a"></i>movido na simulação</span><span><i class="pt" style="background:#888;border:3px solid #e5484d"></i>mais de ${LIM} m a pé</span>`;
+      `<span><i class="pt" style="background:#888;border:2px solid #fff"></i>embarque (nº = pessoas diferentes no período, cor = rota onde vai embarcar)</span><span><i class="pt" style="background:#888;outline:2px dashed #ff9f1a"></i>movido na simulação</span><span><i class="pt" style="background:#888;border:3px solid #e5484d"></i>mais de ${LIM} m a pé</span>`;
     if (ajusta) {
       const alvo = embFoco([...P.map(p => [p.lat, p.lon]), ...R.flatMap(r => r.paradas.map(s => [s.lat, s.lon]))]);
       oMap.stop(); if (alvo.length) oMap.fitBounds(L.latLngBounds(alvo).pad(.15), { maxZoom: 16, animate: false });
@@ -259,12 +268,17 @@
   }
   function popupPonto(p) {
     const div = document.createElement("div"), o = porId(p.rota), d = porId(p.dest);
-    div.innerHTML = `<b>~${f1(p.dia)} pessoa(s)/dia</b> ${o.sentido === "VOLTA" ? "descem" : "embarcam"} aqui${p.hora ? " · ~" + esc(p.hora) : ""}<br>` +
+    const SC = { rota: ["#3e9bff", "da rota"], fora: ["#ff9f1a", "fora de rota"], nao_cad: ["#b44be1", "não cadastrado"] };
+    div.innerHTML = `<b>${p.pessoas} pessoa(s) diferentes</b> ${o.sentido === "VOLTA" ? "descem" : "embarcam"} aqui em ${embPerTxt()}<br>` +
+      `${p.vezes} vez(es) em ${p.dias} dia(s) · ~${f1(p.dia)} por dia · horário ${esc(p.hora || "–")} (${esc(p.hmin || "")}–${esc(p.hmax || "")})<br>` +
+      Object.keys(SC).filter(k => p.por[k]).map(k => `<span style="color:${SC[k][0]}">●</span> ${p.por[k]} ${SC[k][1]}`).join(" · ") +
+      `<br><button type="button" class="btn" data-nomes="1" style="margin:4px 0;padding:3px 8px;font-size:12px">👥 Ver nomes</button><br>` +
       `Rota de hoje: <b style="color:${o.cor}">${esc(o.linha)}</b>${p.dest !== p.rota ? `<br>Simulação: vai para <b style="color:${d.cor}">${esc(d.linha)}</b>` : ""}<br><br><b>Mover para:</b><br>` +
       R.map(r => { const a = aPe(r, [p.lat, p.lon]), longe = a.d > LIM;
         return `<button type="button" class="btn" data-r="${esc(r.id)}" style="margin:2px 0;padding:3px 8px;font-size:12px;border-color:${r.cor}${r.id === p.dest ? ";font-weight:800" : ""}"${r.id === p.dest ? " disabled" : ""}>` +
           `<span style="color:${r.cor}">⬤</span> ${esc(r.linha)} · ${Math.round(a.d)} m a pé${longe ? " ⚠ passa de " + LIM + " m" : ""}</button>`; }).join("<br>") +
       `<br><a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" rel="noopener">Google Maps</a>`;
+    div.querySelector("[data-nomes]").onclick = () => embNomes(p);
     div.querySelectorAll("button[data-r]").forEach(b => b.onclick = () => { guarda(); p.dest = b.dataset.r; salva(); oMap.closePopup(); render(false); });
     return div;
   }
@@ -301,7 +315,7 @@
     const ins = modo === "linha" ? `<b>Mexer na linha da ${esc(r.linha)}:</b> arraste os pontos brancos da linha; o "+" no meio de cada trecho cria um ponto novo; duplo clique apaga um ponto. O cartão da rota muda na hora. Troque a rota ativa nos botões acima.${ED.avisoLinha ? ` <b style="color:#ff9f1a">${esc(ED.avisoLinha)}</b>` : ""}`
       : modo === "trecho" ? `<b>Mudar trecho da ${esc(r.linha)}:</b> 1) clique em cima do traçado onde o desvio começa · 2) clique nas ruas por onde deve passar · 3) clique de volta no traçado onde termina · 4) <b>Concluir trecho</b>. (${tmp.length} clique${tmp.length === 1 ? "" : "s"})`
       : modo === "parada" ? `<b>Nova parada na ${esc(r.linha)}:</b> clique no mapa onde fica o ponto. Para sair, clique em <b>Mover passageiros</b>.`
-      : `<b>Mover passageiros:</b> clique num ponto (número = pessoas/dia) e escolha a rota. Paradas da rota ativa: arraste para mudar, clique para remover.`;
+      : `<b>Mover passageiros:</b> clique num ponto (número = pessoas diferentes no período) e escolha a rota. Paradas da rota ativa: arraste para mudar, clique para remover.`;
     bar.innerHTML = `<div class="ed-bar">
       <span class="muted">Rota ativa:</span> ${R.map(x => `<button type="button" class="btn ed-r${x.id === ativa ? " on" : ""}" data-r="${esc(x.id)}" style="border-color:${x.cor}"><span style="color:${x.cor}">⬤</span> ${esc(x.linha)}</button>`).join("")}
       <span class="ed-sep"></span>
@@ -336,6 +350,7 @@
         ${linha("Tempo estimado:", `<b style="color:${c.dMin < -0.4 ? "var(--good)" : c.dMin > 0.4 ? "var(--crit)" : "inherit"}">${Math.abs(c.dMin) < 0.5 ? "sem mudança" : (c.dMin < 0 ? Math.round(-c.dMin) + " min a menos" : Math.round(c.dMin) + " min a mais")}</b> <span class="muted">(${f1(x.vel)} km/h ${x.velGps ? "do GPS do Monitor" : "padrão"} + ${PARADA_MIN} min/parada)</span>`)}
         ${linha("Passageiros por viagem:", c.carga == null ? "sem viagem no período" : `${f1(x.carga)} → <b>${f1(c.carga)}</b>${c.sai ? ` · saem ~${f1(c.sai)}/dia` : ""}${c.entra ? ` · entram ~${f1(c.entra)}/dia` : ""}`)}
         ${linha(`Vagas até ${cap}:`, c.vagas == null ? "–" : `${c.vagasO} → <b style="color:${c.vagas < 0 ? "var(--crit)" : "var(--good)"}">${c.vagas}</b>${x.onibus > 1 ? ` <span class="muted">(${x.onibus} ônibus/dia)</span>` : ""}`)}
+        ${x.foraArea ? linha("Fora do mapa:", `${x.foraArea} embarque(s) longe do bairro da rota (GPS na mina/estrada) não entram`) : ""}
         ${linha("A pé até a parada:", c.longe.length ? `<b style="color:var(--crit)">⚠ ~${f1(c.longeDia)} pessoa(s)/dia a mais de ${LIM} m</b>` : `<span style="color:var(--good)">todos até ${LIM} m</span>`)}
         <div class="ed-tri">${x.trilhas == null ? '<span class="muted">Carregando rota realizada (GPS)…</span>'
           : !x.trilhas.length ? `<span class="muted">Sem GPS do Monitor dessa rota no período${x.trilhaErro ? " (" + esc(x.trilhaErro) + ")" : ""}.</span>`
