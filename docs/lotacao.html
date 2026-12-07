@@ -182,6 +182,7 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
       <label>Grupo<select id="oGrupo"><option value="">Todos</option><option value="ADM">ADM</option><option value="CT">CT (terceiros)</option><option value="TURNO|1">Turno 1</option><option value="TURNO|2">Turno 2</option></select></label>
       <label>Raio<select id="oRaio"><option value="200">200 m</option><option value="300" selected>300 m</option><option value="400">400 m</option></select></label>
       <label>Buscar rota<input id="oBusca" type="search" placeholder="ex.: JK, Promissão"></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;cursor:pointer"><input id="oEmb" type="checkbox" style="width:auto"> 📍 Ver embarques dos passageiros</label>
     </div>
     <div class="kpis" id="oKpis"></div>
     <p class="base" id="oBase"></p>
@@ -387,7 +388,7 @@ function grupoOk(f, grupo, turno) {
 // ---- otimizacao de rotas: traçado real (rotas_tracado) + pontos de embarque (rota_pontos) + ocupacao (rows).
 // Calculo em lotacao-rotas.js (Otim.analisar). Mapa: Leaflet local + satelite MapTiler.
 const MAPTILER_KEY = "G2MUHW7Q8hatR3VYbHUz";
-let tracado = null, rpontos = [], garagensL = [], otimRes = null, otimErro = "", otimSel = -1, otimF = "", oMap = null, oLayer = null;
+let tracado = null, rpontos = [], garagensL = [], otimRes = null, otimErro = "", otimSel = -1, otimF = "", oMap = null, oLayer = null, otimEmb = localStorage.getItem("lota_otim_emb") === "1";
 const CORES = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#bcf60c", "#fabebe", "#008080", "#e6beff", "#9a6324", "#fffac8", "#aaffc3"];
 let leafletP = null;
 function carregaLeaflet() {
@@ -500,12 +501,20 @@ function otimDesenha(m, rts, sg, ajusta) {
     const tip = `<b>${esc(rt.linha)}</b> · ${rt.sentido}${rt.tipolinha ? " · " + esc(rt.tipolinha) : ""}<br>${rt.km ? rt.km.toLocaleString("pt-BR") + " km · " : ""}${rt.cadastrados} cadastrados<br>` +
       (rt.occ ? `média ${fmt(rt.carga)} por viagem · <b>${rt.vagas > 0 ? rt.vagas + " vaga(s) até " + (+$("#fCap").value || 40) : "sem vaga"}</b>` : "sem viagem no BDV no período");
     L.polyline(rt.pontos, { color: cor[rt.id], weight: destaque.size ? 3 : 4, opacity: destaque.size ? .6 : .9 }).bindTooltip(tip, { sticky: true }).addTo(g);
-    if (destaque.size ? rt.id === sg.principal : rts.length <= 3) {   // com sugestão: só os pontos da rota principal
+    const poucos = destaque.size ? rt.id === sg.principal : rts.length <= 3;   // com sugestão: só os pontos da rota principal
+    const todosEmb = m === oMap && otimEmb;   // opção "Ver embarques dos passageiros": ponto real de cada rota visível
+    if (todosEmb && !poucos) {
+      for (const e of rt.emb) L.circleMarker([e.lat, e.lon], { radius: Math.min(3 + Math.sqrt(e.dia) * 3, 14), color: "#fff", weight: 1.5,
+        fillColor: e.depois > 0 ? "#e5484d" : cor[rt.id], fillOpacity: .85 })
+        .bindPopup(embPopup(rt, e)).addTo(g);
+    }
+    if (poucos) {
       for (const p of rt.paradas) L.circleMarker([p.lat, p.lon], { radius: 4, color: "#17212b", weight: 1, fillColor: "#fff", fillOpacity: 1 })
         .bindTooltip(`Parada ${esc(rt.linha)}${p.horario ? " · " + p.horario : ""}<br>${esc(p.endereco || "")}`).addTo(g);
-      for (const e of rt.emb) L.circleMarker(e.snap || [e.lat, e.lon], { radius: Math.min(4 + Math.sqrt(e.dia) * 3, 16), color: e.depois > 0 ? "#b3261e" : cor[rt.id], weight: 2,
+      for (const e of rt.emb) L.circleMarker(todosEmb ? [e.lat, e.lon] : (e.snap || [e.lat, e.lon]), { radius: Math.min(4 + Math.sqrt(e.dia) * 3, 16), color: e.depois > 0 ? "#b3261e" : cor[rt.id], weight: 2,
         fillColor: e.depois > 0 ? "#f07b72" : cor[rt.id], fillOpacity: .55 })
-        .bindTooltip(`${esc(rt.linha)}: ~${fmt(e.dia)} ${rt.sentido === "VOLTA" ? "descem" : "embarcam"}/dia${e.hora ? " (~" + e.hora + ")" : ""}${e.depois > 0 ? `<br><b>~${fmt(e.depois)}/dia depois do ${+$("#fCap").value || 40}º</b>` : ""}`).addTo(g);
+        .bindTooltip(`${esc(rt.linha)}: ~${fmt(e.dia)} ${rt.sentido === "VOLTA" ? "descem" : "embarcam"}/dia${e.hora ? " (~" + e.hora + ")" : ""}${e.depois > 0 ? `<br><b>~${fmt(e.depois)}/dia depois do ${+$("#fCap").value || 40}º</b>` : ""}`)
+        .bindPopup(embPopup(rt, e)).addTo(g);
     }
   }
   for (const d of (sg && sg.destaques) || []) {
@@ -527,7 +536,7 @@ function otimDesenha(m, rts, sg, ajusta) {
     .bindTooltip(`<b>${esc(gg.nome)}</b><br>embarque registrado aqui não conta (erro de GPS)`).addTo(g);
   const leg = [...(destaque.size ? rts.filter(r => destaque.has(r.id)) : rts.filter(r => r.occ).slice(0, 12))].map(r => `<span><i style="background:${cor[r.id]}"></i>${esc(r.linha)}${papel[r.id] ? " · <b>" + PAPEL_TXT[papel[r.id]] + "</b>" : ""}</span>`);
   const legEl = m.getContainer().nextElementSibling;
-  if (legEl && legEl.classList.contains("leg")) legEl.innerHTML = leg.join("") + (mover.length ? `<span><i class="pt" style="background:transparent;border:3px solid #ff9f1a"></i>onde embarcam as pessoas da sugestão</span><span><i style="background:repeating-linear-gradient(90deg,#ff9f1a 0 5px,transparent 5px 9px)"></i>para onde elas vão</span><span><i style="height:8px;background:#e5484d"></i><i style="height:8px;background:#30a46c"></i>trecho da mudança</span>` : "") + `<span><i class="pt" style="background:#111;border:2px solid #fff;border-radius:2px"></i>área da garagem (embarque ali não conta)</span><span><i class="pt" style="background:#f07b72;border:2px solid #b3261e"></i>embarca depois do ideal</span><span><i class="pt" style="background:#fff;border:1px solid #17212b"></i>parada cadastrada</span>`;
+  if (legEl && legEl.classList.contains("leg")) legEl.innerHTML = leg.join("") + (mover.length ? `<span><i class="pt" style="background:transparent;border:3px solid #ff9f1a"></i>onde embarcam as pessoas da sugestão</span><span><i style="background:repeating-linear-gradient(90deg,#ff9f1a 0 5px,transparent 5px 9px)"></i>para onde elas vão</span><span><i style="height:8px;background:#e5484d"></i><i style="height:8px;background:#30a46c"></i>trecho da mudança</span>` : "") + (m === oMap && otimEmb ? `<span><i class="pt" style="background:#3e9bff;border:2px solid #fff"></i>onde embarcam (cor da rota; tamanho = pessoas/dia; clique para detalhes)</span>` : "") + `<span><i class="pt" style="background:#111;border:2px solid #fff;border-radius:2px"></i>área da garagem (embarque ali não conta)</span><span><i class="pt" style="background:#f07b72;border:2px solid #b3261e"></i>embarca depois do ideal</span><span><i class="pt" style="background:#fff;border:1px solid #17212b"></i>parada cadastrada</span>`;
   if (ajusta) {
     let alvo = sg && [...(sg.destaques || []).flatMap(d => d.pts), ...(sg.setas || []).flatMap(a => [a.de, a.para])];
     if (sg && !alvo.length) alvo = sg.trecho || (sg.pontosFim ? [...sg.pontosFim, ...(sg.pontosIni || [])] : sg.pontos);
@@ -539,6 +548,12 @@ function otimDesenha(m, rts, sg, ajusta) {
     if (alvo && alvo.length) m.fitBounds(L.latLngBounds(alvo).pad(.25), { maxZoom: 17, animate: false });
     else if (g.getLayers().length) m.fitBounds(g.getBounds().pad(.05), { animate: false });
   }
+}
+// popup de um ponto de embarque (sem nomes; nomes só pelo "Ver pessoas" com a senha de gestores)
+function embPopup(rt, e) {
+  return `<b>${esc(rt.linha)}</b> · ${rt.sentido}<br>~${fmt(e.dia)} pessoa(s)/dia ${rt.sentido === "VOLTA" ? "descem" : "embarcam"} aqui${e.hora ? " · ~" + esc(e.hora) : ""}` +
+    (e.depois > 0 ? `<br><b style="color:#b3261e">~${fmt(e.depois)}/dia depois do ${+$("#fCap").value || 40}º</b>` : "") +
+    `<br><a href="https://www.google.com/maps?q=${e.lat},${e.lon}" target="_blank" rel="noopener">abrir no Google Maps</a>`;
 }
 // detalhe da rota (aba Ocupação): mapa da propria rota + sugestões dela
 function otimRotaDe(r) {
@@ -572,6 +587,8 @@ $("#oLista").addEventListener("click", e => {
 });
 ["#oSent", "#oGrupo", "#oBusca"].forEach(sel => $(sel).addEventListener("input", () => { otimSel = -1; otimRender(); }));
 $("#oRaio").addEventListener("change", () => { otimRes = null; otimSel = -1; otimRender(); });
+$("#oEmb").checked = otimEmb;
+$("#oEmb").addEventListener("change", () => { otimEmb = $("#oEmb").checked; localStorage.setItem("lota_otim_emb", otimEmb ? "1" : "0"); otimRender(); });
 
 // ---- gestores (senha conferida no Supabase; sem senha so aparecem as gerencias, sem e-mail)
 
