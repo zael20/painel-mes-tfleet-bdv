@@ -1,0 +1,297 @@
+// Monitor Frota — Otimização de rotas: MODO EDIÇÃO (simulação manual no mapa).
+// Usa as variáveis do lotacao.html (oMap, otimRes, embL, ROT_SEL, CORES, api, esc, fmt, $, embPeriodo, embLoad, otimRender...).
+// Nada aqui grava no banco nem muda a TFleet: é uma simulação, guardada só neste navegador.
+(function () {
+  "use strict";
+  const LIM = 500;            // máximo a pé até a parada (m)
+  const VEL_PAD = 25;         // km/h na cidade quando não há GPS do Monitor
+  const PARADA_MIN = 0.5;     // minutos por parada (abre/fecha porta)
+  const ED = window.OtimEd = { ativo: false };
+  let R = [];                 // rotas em edição
+  let P = [];                 // pontos de embarque (da rota original) [{id, rota, dest, lat, lon, dia, pessoas, vezes, hora}]
+  let ativa = null, modo = "mover", tmp = [], hist = [], chave = "";
+  const dist = (a, b) => Otim.dist(a, b);
+  const km = pts => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s / 1000; };
+  const f1 = n => (+n).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+  const sinal = (n, u) => (n > 0 ? "+" : n < 0 ? "−" : "±") + f1(Math.abs(n)) + (u ? " " + u : "");
+  const porId = id => R.find(r => r.id === id);
+  const minutosDe = (r, kmv, nPar) => kmv / r.vel * 60 + nPar * PARADA_MIN;
+
+  // ---- ponto mais perto numa polilinha: {k (segmento), p, d}
+  function noTracado(pts, q) {
+    let best = { k: 0, p: pts[0], d: 1e12 };
+    for (let k = 0; k < pts.length - 1; k++) {
+      const a = pts[k], b = pts[k + 1], ax = b[1] - a[1], ay = b[0] - a[0], L2 = ax * ax + ay * ay;
+      let t = L2 ? ((q[1] - a[1]) * ax + (q[0] - a[0]) * ay) / L2 : 0; t = Math.max(0, Math.min(1, t));
+      const p = [a[0] + ay * t, a[1] + ax * t], d = dist(p, q);
+      if (d < best.d) best = { k, p, d };
+    }
+    return best;
+  }
+  function paradaPerto(r, q) {
+    let b = null, bd = 1e12;
+    for (const s of r.paradas) { const d = dist([s.lat, s.lon], q); if (d < bd) { bd = d; b = s; } }
+    return b ? { s: b, d: bd } : null;
+  }
+  // a pé: até a parada mais perto da rota (sem parada cadastrada: até o traçado)
+  function aPe(r, q) { const pp = paradaPerto(r, q); return pp ? pp : { s: null, d: noTracado(r.pontos, q).d }; }
+
+  // ---- velocidade na cidade a partir do GPS do Monitor (mediana dos trechos entre 5 e 60 km/h)
+  function velocidade(tr) {
+    const v = [];
+    for (const t of tr) for (let i = 1; i < t.pontos.length; i++) {
+      const a = t.pontos[i - 1], b = t.pontos[i], dt = (b[2] - a[2]) / 3600; if (dt <= 0) continue;
+      const kmh = dist(a, b) / 1000 / dt; if (kmh >= 5 && kmh <= 60) v.push(kmh);
+    }
+    if (v.length < 20) return null;
+    v.sort((a, b) => a - b); return v[Math.floor(v.length / 2)];
+  }
+  function desvio(r, t) {   // % dos pontos do GPS a mais de 150 m do traçado programado (original)
+    if (!t || t.pontos.length < 10) return null;
+    const fora = t.pontos.filter(q => noTracado(r.orig.pontos, q).d > 150).length;
+    return Math.round(fora / t.pontos.length * 100);
+  }
+
+  // ---- abrir / sair
+  ED.abrir = async function (rts, sg) {
+    if (!rts || !rts.length) { alert("Escolha de 1 a 6 rotas no filtro Rotas (ou abra uma sugestão) para entrar no modo edição."); return; }
+    if (rts.length > 6) { alert(`São ${rts.length} rotas no filtro. Escolha até 6 no filtro Rotas para entrar no modo edição.`); return; }
+    if (!$("#oSent").value) { alert("Escolha o Sentido (Ida ou Volta) para editar."); return; }
+    ED.ativo = true; ED.aviso = ""; $("#oEdBt").classList.add("on"); $("#oEdBt").textContent = "✏️ Sair do modo edição";
+    if (!otimEmb) { otimEmb = true; $("#oEmb").checked = true; $("#oEmbBar").hidden = false; }
+    await embLoad();
+    $("#oEmbInfo").textContent = embPerTxt() + ": embarques do período no modo edição (número no círculo = pessoas por dia).";
+    ED.per = embPeriodo().join("|");
+    chave = "otim_ed|" + rts.map(r => r.id).sort().join(",") + "|" + embPeriodo().join("|");
+    R = rts.map((rt, i) => ({ id: rt.id, linha: rt.linha, linhaBdv: rt.linhaBdv || rt.linha, sentido: rt.sentido, rt,
+      cor: CORES[i % CORES.length], orig: { pontos: rt.pontos.map(p => [+p[0], +p[1]]), paradas: rt.paradas.map(s => ({ lat: +s.lat, lon: +s.lon, endereco: s.endereco || "", horario: s.horario || "" })) },
+      pontos: rt.pontos.map(p => [+p[0], +p[1]]), paradas: rt.paradas.map(s => ({ lat: +s.lat, lon: +s.lon, endereco: s.endereco || "", horario: s.horario || "" })),
+      trilhas: null, tSel: 0, vel: VEL_PAD, velGps: false, onibus: Math.max(1, (rt.occ && rt.occ.onibus) || 1), carga: rt.carga }));
+    // pontos de embarque do período (otim_embarques), juntando as situações do mesmo ponto
+    const M = new Map();
+    for (const e of embL || []) {
+      const r = R.find(x => Otim.solta(x.linhaBdv) === Otim.solta(e.linha) || Otim.solta(x.linha) === Otim.solta(e.linha)); if (!r || e.sentido !== r.sentido) continue;
+      const k = r.id + "|" + Math.round(e.lat * 1000) + ":" + Math.round(e.lon * 1000);
+      let p = M.get(k); if (!p) M.set(k, p = { id: k, rota: r.id, dest: r.id, lat: e.lat, lon: e.lon, pessoas: 0, vezes: 0, dias: 0, hora: e.hora, _v: 0 });
+      p.pessoas += e.pessoas; p.vezes += e.vezes; p.dias = Math.max(p.dias, e.dias);
+      if (e.vezes > p._v) { p._v = e.vezes; p.lat = e.lat; p.lon = e.lon; p.hora = e.hora; }
+    }
+    P = [...M.values()];
+    for (const r of R) {
+      const ps = P.filter(p => p.rota === r.id);
+      r.dias = Math.max(1, ...ps.map(p => p.dias));
+      ps.forEach(p => p.dia = p.vezes / r.dias);
+      r.somaDia = ps.reduce((s, p) => s + p.dia, 0);
+      if (r.carga == null) r.carga = r.somaDia / r.onibus;
+    }
+    hist = []; ativa = R[0].id; modo = "mover"; tmp = [];
+    // simulação salva neste navegador
+    try {
+      const sv = JSON.parse(localStorage.getItem(chave) || "null");
+      if (sv && !sg) { for (const x of sv.rotas || []) { const r = porId(x.id); if (r) { r.pontos = x.pontos; r.paradas = x.paradas; } } for (const [id, d] of sv.mov || []) { const p = P.find(q => q.id === id); if (p && porId(d)) p.dest = d; } ED.aviso = "Simulação salva neste navegador carregada. ⟲ volta ao original."; }
+    } catch (e) { /* ignora */ }
+    if (sg) aplicaSugestao(sg);
+    $("#oKpis").hidden = true; $("#oLista").hidden = true;
+    render(true);
+    carregaTrilhas();
+  };
+  ED.sair = function () {
+    ED.ativo = false; tmp = []; $("#oEdBt").classList.remove("on"); $("#oEdBt").textContent = "✏️ Modo edição";
+    $("#oEd").innerHTML = ""; $("#oEdBar").innerHTML = ""; $("#oEdBar").hidden = true; $("#oKpis").hidden = false; $("#oLista").hidden = false;
+    if (oMap) { oMap.off("click", clique); oMap.getContainer().style.cursor = ""; }
+    otimRender();
+  };
+  // sugestão da IA -> já começa com as pessoas movidas para a rota que recebe
+  function aplicaSugestao(sg) {
+    const rec = Object.keys(sg.papel || {}).find(id => sg.papel[id] === "recebe") || Object.keys(sg.papel || {}).find(id => sg.papel[id] === "recebe2");
+    const de = porId(sg.principal), para = rec && porId(rec);
+    if (!de || !para || sg.tipo === "SOBREPOSTA" && sg.papel[sg.principal] !== "sai") return;
+    const alvo = sg.tipo === "LOTA_FIM" ? (sg.pontosFim || []) : (sg.pontos || []);
+    for (const q of alvo) for (const p of P) if (p.rota === de.id && dist([p.lat, p.lon], q) < 130) p.dest = para.id;
+    ED.aviso = `Sugestão aberta para mexer: pessoas da ${de.linha} já movidas para a ${para.linha}. Ajuste à vontade.`;
+  }
+  async function carregaTrilhas() {
+    const [d0, d1] = embPeriodo();
+    await Promise.all(R.map(async r => {
+      try { r.trilhas = await api("rpc/otim_trilha", { p_linha: r.linhaBdv, p_sentido: r.sentido, p_de: d0, p_ate: d1, p_max: 8 }); }
+      catch (e) { r.trilhas = []; r.trilhaErro = /otim_trilha|404|function/i.test(e.message) ? "falta rodar o lotacao-v16-otim-trilha.sql" : e.message; }
+      r.trilhas = (r.trilhas || []).filter(t => Array.isArray(t.pontos) && t.pontos.length > 1);
+      r.tSel = Math.max(0, r.trilhas.findIndex(t => t.n >= 60));
+      const v = velocidade(r.trilhas); if (v) { r.vel = v; r.velGps = true; }
+    }));
+    if (ED.ativo) render(false);
+  }
+
+  // ---- contas da simulação
+  function contas() {
+    const out = {};
+    for (const r of R) {
+      const kmO = km(r.orig.pontos), kmN = km(r.pontos);
+      const minO = minutosDe(r, kmO, r.orig.paradas.length), minN = minutosDe(r, kmN, r.paradas.length);
+      const sai = P.filter(p => p.rota === r.id && p.dest !== r.id).reduce((s, p) => s + p.dia, 0);
+      const entra = P.filter(p => p.dest === r.id && p.rota !== r.id).reduce((s, p) => s + p.dia, 0);
+      const carga = r.carga == null ? null : r.carga + (entra - sai) / r.onibus;
+      const longe = P.filter(p => p.dest === r.id).map(p => ({ p, a: aPe(r, [p.lat, p.lon]) })).filter(x => x.a.d > LIM);
+      const t = r.trilhas && r.trilhas[r.tSel];
+      out[r.id] = { kmO, kmN, dMin: minN - minO, dKm: kmN - kmO, sai, entra, carga, vagas: carga == null ? null : Math.floor((+$("#fCap").value || 40) - carga),
+        vagasO: r.carga == null ? null : Math.floor((+$("#fCap").value || 40) - r.carga), longe, longeDia: longe.reduce((s, x) => s + x.p.dia, 0),
+        tri: t ? { min: t.minutos, km: km(t.pontos), dia: t.data_local, frota: t.frota, desvio: desvio(r, t), n: t.n } : null };
+    }
+    return out;
+  }
+
+  // ---- desenho
+  function render(ajusta) {
+    if (!oMap) return;
+    if (oMap._camada) oMap.removeLayer(oMap._camada);
+    const g = L.featureGroup().addTo(oMap); oMap._camada = g;
+    oMap.off("click", clique); oMap.on("click", clique);
+    oMap.getContainer().style.cursor = modo === "trecho" || modo === "parada" ? "crosshair" : "";
+    const C = contas();
+    for (const r of R) {
+      const mexeu = JSON.stringify(r.pontos) !== JSON.stringify(r.orig.pontos);
+      if (mexeu) L.polyline(r.orig.pontos, { color: "#9aa5b1", weight: 3, opacity: .8, dashArray: "6 6" }).bindTooltip(`${esc(r.linha)} · traçado original`).addTo(g);
+      const t = r.trilhas && r.trilhas[r.tSel];
+      if (t) L.polyline(t.pontos.map(q => [q[0], q[1]]), { color: r.cor, weight: 3, opacity: .9, dashArray: "1 7", lineCap: "round" })
+        .bindTooltip(`${esc(r.linha)} · rota REALIZADA (GPS do Monitor) ${dBR(t.data_local)} carro ${esc(t.frota)}, ${t.minutos} min`).addTo(g);
+      L.polyline(r.pontos, { color: "#fff", weight: r.id === ativa ? 8 : 6, opacity: .7 }).addTo(g);
+      L.polyline(r.pontos, { color: r.cor, weight: r.id === ativa ? 5 : 3, opacity: 1 })
+        .bindTooltip(`<b>${esc(r.linha)}</b> · ${mexeu ? "traçado SIMULADO" : "traçado programado"}<br>clique no cartão da rota para editar`, { sticky: true })
+        .on("click", ev => { if (modo === "mover" && r.id !== ativa) { L.DomEvent.stop(ev); ativa = r.id; render(false); } }).addTo(g);
+      r.paradas.forEach((s, i) => {
+        const ed = r.id === ativa;
+        const m = L.marker([s.lat, s.lon], { draggable: ed && modo === "mover", interactive: modo === "mover", zIndexOffset: ed ? 500 : 0, icon: L.divIcon({ className: "", iconSize: [14, 14], iconAnchor: [7, 7],
+          html: `<div style="width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid ${r.cor};box-shadow:0 0 2px #000${s.nova ? ";outline:2px dashed #fff" : ""}"></div>` }) })
+          .bindTooltip(`Parada ${esc(r.linha)}${s.horario ? " · " + esc(s.horario) : ""}${s.nova ? " · NOVA" : ""}<br>${esc(s.endereco || "")}${ed ? "<br><i>arraste para mudar · clique para remover</i>" : ""}`).addTo(g);
+        if (ed) {
+          m.on("dragstart", guarda);
+          m.on("dragend", () => { const ll = m.getLatLng(); s.lat = ll.lat; s.lon = ll.lng; s.movida = true; salva(); render(false); });
+          m.on("click", ev => { L.DomEvent.stop(ev); if (modo === "trecho") return; if (confirm(`Remover esta parada da ${r.linha}?`)) { guarda(); r.paradas.splice(i, 1); salva(); render(false); } });
+        }
+      });
+    }
+    // embarques: cor da rota onde a pessoa vai embarcar (destino); anel vermelho = mais de 500 m a pé
+    for (const p of P.slice().sort((a, b) => a.dia - b.dia)) {
+      const d = porId(p.dest), a = aPe(d, [p.lat, p.lon]), longe = a.d > LIM, movido = p.dest !== p.rota;
+      if (movido && a.s) L.polyline([[p.lat, p.lon], [a.s.lat, a.s.lon]], { color: longe ? "#e5484d" : "#ff9f1a", weight: 2, dashArray: "5 5" }).addTo(g);
+      const tam = Math.round(Math.min(16 + Math.sqrt(p.dia) * 7, 38));
+      L.marker([p.lat, p.lon], { zIndexOffset: 1000, interactive: modo === "mover", icon: L.divIcon({ className: "", iconSize: [tam, tam], iconAnchor: [tam / 2, tam / 2],
+        html: `<div class="emb-pt" style="width:${tam}px;height:${tam}px;background:${d.cor};${longe ? "border:3px solid #e5484d;" : ""}${movido ? "outline:2px dashed #ff9f1a;outline-offset:1px;" : ""}">${f1(p.dia)}</div>` }) })
+        .bindPopup(() => popupPonto(p)).addTo(g);
+    }
+    if (tmp.length) {
+      L.polyline(tmp, { color: "#ff9f1a", weight: 5, dashArray: "8 6" }).addTo(g);
+      tmp.forEach(q => L.circleMarker(q, { radius: 5, color: "#ff9f1a", fillColor: "#fff", fillOpacity: 1, weight: 3 }).addTo(g));
+    }
+    painel(C);
+    $("#oLeg").innerHTML = `<span><i style="background:#888;height:4px"></i>traçado (cor da rota; grosso = rota ativa)</span><span><i style="background:repeating-linear-gradient(90deg,#888 0 2px,transparent 2px 8px);height:4px"></i>rota REALIZADA (GPS do Monitor)</span>` +
+      `<span><i style="background:repeating-linear-gradient(90deg,#9aa5b1 0 6px,transparent 6px 12px);height:4px"></i>traçado original (quando mexido)</span><span><i class="pt" style="background:#fff;border:3px solid #888"></i>parada</span>` +
+      `<span><i class="pt" style="background:#888;border:2px solid #fff"></i>embarque (nº = pessoas/dia, cor = rota onde vai embarcar)</span><span><i class="pt" style="background:#888;outline:2px dashed #ff9f1a"></i>movido na simulação</span><span><i class="pt" style="background:#888;border:3px solid #e5484d"></i>mais de ${LIM} m a pé</span>`;
+    if (ajusta) {
+      const alvo = embFoco([...P.map(p => [p.lat, p.lon]), ...R.flatMap(r => r.paradas.map(s => [s.lat, s.lon]))]);
+      oMap.stop(); if (alvo.length) oMap.fitBounds(L.latLngBounds(alvo).pad(.15), { maxZoom: 16, animate: false });
+    }
+  }
+  function popupPonto(p) {
+    const div = document.createElement("div"), o = porId(p.rota), d = porId(p.dest);
+    div.innerHTML = `<b>~${f1(p.dia)} pessoa(s)/dia</b> ${o.sentido === "VOLTA" ? "descem" : "embarcam"} aqui${p.hora ? " · ~" + esc(p.hora) : ""}<br>` +
+      `Rota de hoje: <b style="color:${o.cor}">${esc(o.linha)}</b>${p.dest !== p.rota ? `<br>Simulação: vai para <b style="color:${d.cor}">${esc(d.linha)}</b>` : ""}<br><br><b>Mover para:</b><br>` +
+      R.map(r => { const a = aPe(r, [p.lat, p.lon]), longe = a.d > LIM;
+        return `<button type="button" class="btn" data-r="${esc(r.id)}" style="margin:2px 0;padding:3px 8px;font-size:12px;border-color:${r.cor}${r.id === p.dest ? ";font-weight:800" : ""}"${r.id === p.dest ? " disabled" : ""}>` +
+          `<span style="color:${r.cor}">⬤</span> ${esc(r.linha)} · ${Math.round(a.d)} m a pé${longe ? " ⚠ passa de " + LIM + " m" : ""}</button>`; }).join("<br>") +
+      `<br><a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" rel="noopener">Google Maps</a>`;
+    div.querySelectorAll("button[data-r]").forEach(b => b.onclick = () => { guarda(); p.dest = b.dataset.r; salva(); oMap.closePopup(); render(false); });
+    return div;
+  }
+
+  // ---- cliques no mapa
+  function clique(ev) {
+    const q = [ev.latlng.lat, ev.latlng.lng], r = porId(ativa); if (!r) return;
+    if (modo === "parada") { guarda(); const t = noTracado(r.pontos, q);
+      r.paradas.push({ lat: q[0], lon: q[1], endereco: "Parada nova (simulação)", nova: true, _s: t.k });
+      r.paradas.sort((a, b) => noTracado(r.pontos, [a.lat, a.lon]).k - noTracado(r.pontos, [b.lat, b.lon]).k);
+      salva(); render(false); return; }
+    if (modo === "trecho") { tmp.push(q); render(false); return; }
+  }
+  function concluiTrecho() {
+    const r = porId(ativa); if (!r || tmp.length < 2) { alert("Clique pelo menos no começo (em cima do traçado) e no fim do desvio (de volta no traçado)."); return; }
+    const a = noTracado(r.pontos, tmp[0]), b = noTracado(r.pontos, tmp[tmp.length - 1]);
+    let meio = tmp.slice(1, -1), ia = a, ib = b;
+    if (b.k < a.k || (b.k === a.k && dist(r.pontos[a.k], b.p) < dist(r.pontos[a.k], a.p))) { ia = b; ib = a; meio = meio.reverse(); }
+    guarda();
+    r.pontos = [...r.pontos.slice(0, ia.k + 1), ia.p, ...meio, ib.p, ...r.pontos.slice(ib.k + 1)];
+    tmp = []; modo = "mover"; salva(); render(false);
+  }
+
+  // ---- desfazer / salvar
+  function foto() { return JSON.stringify({ r: R.map(r => ({ id: r.id, pontos: r.pontos, paradas: r.paradas })), m: P.map(p => [p.id, p.dest]) }); }
+  function guarda() { hist.push(foto()); if (hist.length > 50) hist.shift(); }
+  function volta(s) { const o = JSON.parse(s); for (const x of o.r) { const r = porId(x.id); r.pontos = x.pontos; r.paradas = x.paradas; } for (const [id, d] of o.m) { const p = P.find(q => q.id === id); if (p) p.dest = d; } }
+  function salva() { try { localStorage.setItem(chave, JSON.stringify({ rotas: R.map(r => ({ id: r.id, pontos: r.pontos, paradas: r.paradas })), mov: P.filter(p => p.dest !== p.rota).map(p => [p.id, p.dest]) })); } catch (e) { /* cheio */ } }
+
+  // ---- painel: ferramentas + cartões por rota + resumo
+  function painel(C) {
+    const bar = $("#oEdBar"); bar.hidden = false;
+    const r = porId(ativa);
+    const ins = modo === "trecho" ? `<b>Mudar trecho da ${esc(r.linha)}:</b> 1) clique em cima do traçado onde o desvio começa · 2) clique nas ruas por onde deve passar · 3) clique de volta no traçado onde termina · 4) <b>Concluir trecho</b>. (${tmp.length} clique${tmp.length === 1 ? "" : "s"})`
+      : modo === "parada" ? `<b>Nova parada na ${esc(r.linha)}:</b> clique no mapa onde fica o ponto. Para sair, clique em <b>Mover passageiros</b>.`
+      : `<b>Mover passageiros:</b> clique num ponto (número = pessoas/dia) e escolha a rota. Paradas da rota ativa: arraste para mudar, clique para remover.`;
+    bar.innerHTML = `<div class="ed-bar">
+      <span class="muted">Rota ativa:</span> ${R.map(x => `<button type="button" class="btn ed-r${x.id === ativa ? " on" : ""}" data-r="${esc(x.id)}" style="border-color:${x.cor}"><span style="color:${x.cor}">⬤</span> ${esc(x.linha)}</button>`).join("")}
+      <span class="ed-sep"></span>
+      <button type="button" class="btn${modo === "mover" ? " on" : ""}" data-m="mover">👥 Mover passageiros</button>
+      <button type="button" class="btn${modo === "trecho" ? " on" : ""}" data-m="trecho">↔ Mudar trecho</button>
+      ${modo === "trecho" ? `<button type="button" class="btn" data-a="conclui" style="background:#30a46c;color:#fff;border-color:#30a46c">✔ Concluir trecho</button><button type="button" class="btn" data-a="cancela">✖ Cancelar</button>` : ""}
+      <button type="button" class="btn${modo === "parada" ? " on" : ""}" data-m="parada">➕ Parada</button>
+      <button type="button" class="btn" data-a="desfaz"${hist.length ? "" : " disabled"}>↶ Desfazer</button>
+      <button type="button" class="btn" data-a="orig">⟲ Original</button>
+      <button type="button" class="btn" data-a="copia">📋 Copiar resumo</button></div>
+      <div class="ed-ins">${ins}${ED.aviso ? `<br><span style="color:#ff9f1a">${esc(ED.aviso)}</span>` : ""}</div>`;
+    bar.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ativa = b.dataset.r; tmp = []; render(false); });
+    bar.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { modo = b.dataset.m; tmp = []; ED.aviso = ""; render(false); });
+    bar.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
+      const a = b.dataset.a;
+      if (a === "conclui") return concluiTrecho();
+      if (a === "cancela") { tmp = []; modo = "mover"; return render(false); }
+      if (a === "desfaz" && hist.length) { volta(hist.pop()); salva(); return render(false); }
+      if (a === "orig" && confirm("Voltar tudo ao original (traçado, paradas e passageiros)?")) { guarda(); R.forEach(x => { x.pontos = x.orig.pontos.map(p => p.slice()); x.paradas = x.orig.paradas.map(s => ({ ...s })); }); P.forEach(p => p.dest = p.rota); ED.aviso = ""; salva(); return render(false); }
+      if (a === "copia") { const t = resumoTxt(contas()); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { b.textContent = "✔ Copiado"; }, () => prompt("Copie o resumo:", t)); }
+    });
+    const cap = +$("#fCap").value || 40;
+    $("#oEd").innerHTML = `<div class="ed-cards">` + R.map(x => {
+      const c = C[x.id], tri = c.tri;
+      const linha = (rot, v) => `<div><span class="muted">${rot}</span> ${v}</div>`;
+      return `<div class="ed-card${x.id === ativa ? " on" : ""}" data-r="${esc(x.id)}" style="border-top:4px solid ${x.cor}">
+        <div class="tt">${esc(x.linha)} · ${x.sentido}</div>
+        ${linha("Traçado:", `${f1(c.kmO)} km → <b>${f1(c.kmN)} km</b> (${sinal(c.dKm, "km")}) · ${x.paradas.length} parada(s)`)}
+        ${linha("Tempo estimado:", `<b style="color:${c.dMin < -0.4 ? "var(--good)" : c.dMin > 0.4 ? "var(--crit)" : "inherit"}">${Math.abs(c.dMin) < 0.5 ? "sem mudança" : (c.dMin < 0 ? Math.round(-c.dMin) + " min a menos" : Math.round(c.dMin) + " min a mais")}</b> <span class="muted">(${f1(x.vel)} km/h ${x.velGps ? "do GPS do Monitor" : "padrão"} + ${PARADA_MIN} min/parada)</span>`)}
+        ${linha("Passageiros por viagem:", c.carga == null ? "sem viagem no período" : `${f1(x.carga)} → <b>${f1(c.carga)}</b>${c.sai ? ` · saem ~${f1(c.sai)}/dia` : ""}${c.entra ? ` · entram ~${f1(c.entra)}/dia` : ""}`)}
+        ${linha(`Vagas até ${cap}:`, c.vagas == null ? "–" : `${c.vagasO} → <b style="color:${c.vagas < 0 ? "var(--crit)" : "var(--good)"}">${c.vagas}</b>${x.onibus > 1 ? ` <span class="muted">(${x.onibus} ônibus/dia)</span>` : ""}`)}
+        ${linha("A pé até a parada:", c.longe.length ? `<b style="color:var(--crit)">⚠ ~${f1(c.longeDia)} pessoa(s)/dia a mais de ${LIM} m</b>` : `<span style="color:var(--good)">todos até ${LIM} m</span>`)}
+        <div class="ed-tri">${x.trilhas == null ? '<span class="muted">Carregando rota realizada (GPS)…</span>'
+          : !x.trilhas.length ? `<span class="muted">Sem GPS do Monitor dessa rota no período${x.trilhaErro ? " (" + esc(x.trilhaErro) + ")" : ""}.</span>`
+          : `<span class="muted">Rota realizada (pontilhada):</span> <select data-t="${esc(x.id)}">${x.trilhas.map((t, i) => `<option value="${i}"${i === x.tSel ? " selected" : ""}>${dBR(t.data_local)} · carro ${esc(t.frota)} · ${t.minutos} min${t.n < 60 ? " (GPS fraco)" : ""}</option>`).join("")}</select>` +
+            (tri ? `<br>${f1(tri.km)} km de GPS${tri.desvio != null ? ` · <b style="color:${tri.desvio > 15 ? "var(--crit)" : "inherit"}">${tri.desvio}% do caminho fora do traçado</b>` : ""}` : "")}</div>
+      </div>`;
+    }).join("") + `</div><p class="note">Simulação: não muda nada na TFleet nem no banco, fica salva só neste navegador. Tempo = diferença de km ÷ velocidade na cidade (mediana do GPS do Monitor) + ${PARADA_MIN} min por parada a mais/menos. Passageiros por viagem = média do período ± pessoas/dia dos pontos movidos ÷ ônibus por dia. A pé = até a parada mais perto da rota (limite ${LIM} m).</p>`;
+    $("#oEd").querySelectorAll(".ed-card").forEach(c => c.onclick = e => { if (e.target.closest("select")) return; ativa = c.dataset.r; render(false); });
+    $("#oEd").querySelectorAll("select[data-t]").forEach(s => s.onchange = () => { porId(s.dataset.t).tSel = +s.value; render(false); });
+  }
+  function resumoTxt(C) {
+    const cap = +$("#fCap").value || 40, [d0, d1] = embPeriodo();
+    const L = [`Simulação de rotas (${R[0].sentido}) · embarques de ${dBR(d0)} a ${dBR(d1)}`];
+    for (const r of R) {
+      const c = C[r.id];
+      L.push(`\n${r.linha}:`);
+      if (Math.abs(c.dKm) > 0.05) L.push(`- traçado ${f1(c.kmO)} km → ${f1(c.kmN)} km (${sinal(c.dKm, "km")}), ~${Math.round(Math.abs(c.dMin))} min ${c.dMin < 0 ? "a menos" : "a mais"}`);
+      if (r.paradas.length !== r.orig.paradas.length || r.paradas.some(s => s.nova || s.movida)) L.push(`- paradas: ${r.orig.paradas.length} → ${r.paradas.length}${r.paradas.some(s => s.nova) ? " (com parada nova)" : ""}`);
+      if (c.sai) L.push(`- saem ~${f1(c.sai)} pessoa(s)/dia para: ${[...new Set(P.filter(p => p.rota === r.id && p.dest !== r.id).map(p => porId(p.dest).linha))].join(", ")}`);
+      if (c.entra) L.push(`- entram ~${f1(c.entra)} pessoa(s)/dia`);
+      if (c.carga != null) L.push(`- média por viagem ${f1(r.carga)} → ${f1(c.carga)} · vagas até ${cap}: ${c.vagasO} → ${c.vagas}`);
+      if (c.longe.length) L.push(`- atenção: ~${f1(c.longeDia)} pessoa(s)/dia ficariam a mais de ${LIM} m a pé da parada`);
+      if (c.tri && c.tri.desvio != null) L.push(`- rota realizada ${dBR(c.tri.dia)} (carro ${c.tri.frota}): ${c.tri.desvio}% do caminho fora do traçado programado`);
+    }
+    return L.join("\n");
+  }
+  ED.render = () => { if (ED.per && ED.per !== embPeriodo().join("|")) return ED.abrir(R.map(r => r.rt)); render(false); };
+})();
