@@ -37,7 +37,7 @@ a as (
   from e
   group by e.linha, e.sentido, e.sit, round(e.la::numeric, 3), round(e.lo::numeric, 3)
 ),
-g as (select * from public.garagens(30))
+g as materialized (select * from public.garagens(30))
 select a.linha, a.sentido, a.tl, public.grupo_linha(a.linha, a.tl), a.sit,
        round(a.la::numeric, 5)::float8, round(a.lo::numeric, 5)::float8,
        a.pessoas, a.vezes, a.dias, a.hora, a.hmin, a.hmax
