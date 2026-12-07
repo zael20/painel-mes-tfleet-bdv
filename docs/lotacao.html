@@ -113,6 +113,8 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
 .ed-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 13px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
 .ed-card.on { box-shadow: 0 0 0 2px var(--accent); } .ed-card .tt { font-weight: 700; font-size: 14px; } .ed-tri { margin-top: 4px; } .ed-tri select { font: inherit; font-size: 12px; max-width: 100%; }
 #oEdBt { border-width: 2px; font-weight: 700; align-self: flex-end; }
+.ed-vx { width: 14px; height: 14px; margin: 1px; border-radius: 3px; background: #fff; border: 3px solid var(--c); box-shadow: 0 0 3px #000; cursor: move; box-sizing: border-box; }
+.ed-vx.novo { opacity: .8; border-radius: 50%; border-style: dashed; transform: scale(.75); }
 .msel { position: relative; } .msel-bt { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); min-width: 200px; max-width: 300px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msel-pop { position: absolute; z-index: 1000; top: 100%; left: 0; margin-top: 4px; width: 320px; max-height: 380px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .msel-pop[hidden] { display: none; } .msel-lst { overflow: auto; display: flex; flex-direction: column; }
