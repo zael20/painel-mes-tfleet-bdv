@@ -1165,7 +1165,7 @@ function renderAparelhos() {
     // versionName do manifesto vem como "0.5.0"; comparamos texto (suficiente para avisar)
     const old = latestName && ver !== "–" && ver !== latestName;
     return { s, sig, ver, old, m };
-  }).sort((a, b) => ({ crit: 0, warn: 1, good: 2 }[a.sig[0]] - { crit: 0, warn: 1, good: 2 }[b.sig[0]]) || String(a.s.device_name).localeCompare(b.s.device_name));
+  }).sort((a, b) => String(a.s.device_name || a.s.device_id).localeCompare(String(b.s.device_name || b.s.device_id), undefined, { numeric: true }));   // A-Z pelo nº do carro (2 antes de 10)
   const dis = mode !== "live" ? "disabled" : "";
   const body = rows.map(({ s, sig, ver, old }) => {
     const tipo = (cfgOf(s.device_id).device_type || "celular");
@@ -1287,7 +1287,7 @@ function evFiltered() {
 function fillEvFilters() {
   const labelOf = t => (EVENT_INFO[t] || ["", t])[1];
   const types = [...new Set(evData.map(e => e.type))].sort((a, b) => labelOf(a).localeCompare(labelOf(b)));
-  const vehs = [...new Set(evData.map(e => e.device_name || e.device_id))].sort();
+  const vehs = [...new Set(evData.map(e => e.device_name || e.device_id))].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
   $("#evType").innerHTML = `<option value="">Todos os tipos</option>` +
     types.map(t => `<option value="${esc(t)}" ${evType === t ? "selected" : ""}>${esc(labelOf(t))}</option>`).join("");
   $("#evVeh").innerHTML = `<option value="">Todos os veículos</option>` +
