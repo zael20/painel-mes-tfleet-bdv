@@ -7,7 +7,10 @@
 create or replace function public.situacao_embarque(p_linha text, p_linhapassageiro text, p_tipo text) returns text
 language sql stable set search_path = public as $$
   select case when upper(translate(coalesce(p_tipo, ''), 'ÃÁÂ', 'AAA')) like '%NAO CADASTR%' then 'nao_cad'
-              when public.fora_de_rota_embarque(p_linha, p_linhapassageiro, p_tipo) then 'fora'
+              -- fora de rota: linha cadastrada diferente da linha em que embarcou, ou ITINERANTE sem linha cadastrada
+              when (public.norm_linha(p_linhapassageiro) is not null and public.norm_linha(p_linha) is not null
+                    and position(public.norm_linha(p_linha) in public.norm_linha(p_linhapassageiro)) = 0)
+                or (public.norm_linha(p_linhapassageiro) is null and upper(coalesce(p_tipo, '')) like '%ITINER%') then 'fora'
               else 'rota' end;
 $$;
 
