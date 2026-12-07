@@ -114,7 +114,12 @@
           for (const q of qs) { const d = dist([lat, lon], q); if (d <= raio && d < (best.get(id) ?? 1e9)) best.set(id, d); }
         }
       }
-      return [...best].map(([id, d]) => ({ rt: porId[id], d: Math.round(d) })).sort((x, y) => x.d - y.d);
+      return [...best].map(([id, d]) => {
+        const o = porId[id];
+        if (!o.paradas.length) return { rt: o, d: Math.round(d) };
+        const pp = paradaMaisPerto(o, lat, lon);   // a pé até um ponto que existe
+        return pp && pp.d <= raio ? { rt: o, d: Math.round(pp.d), par: pp.p } : null;
+      }).filter(Boolean).sort((x, y) => x.d - y.d);
     }
     // posição ao longo da rota (metros) do ponto mais próximo do traçado
     function proj(rt, lat, lon) {
@@ -133,8 +138,18 @@
       if (cur && cur.length > 1) out.push(cur);
       return out;
     }
-    // seta: do ponto onde a pessoa embarca até o ponto mais perto da rota que recebe
-    const seta = (x, o) => { const q = proj(o, x[0], x[1]); return q ? { de: [x[0], x[1]], para: q.p } : null; };
+    // parada mais perto de uma rota (ponto de embarque que existe de verdade)
+    function paradaMaisPerto(o, lat, lon) {
+      let b = null, bd = 1e9;
+      for (const s of o.paradas) { const d = dist([+s.lat, +s.lon], [lat, lon]); if (d < bd) { bd = d; b = s; } }
+      return b ? { p: b, d: bd } : null;
+    }
+    // seta: do ponto onde a pessoa embarca até a PARADA mais perto da rota que recebe (sem parada: ponto do traçado)
+    const seta = (x, o) => {
+      const pp = o.paradas.length ? paradaMaisPerto(o, x[0], x[1]) : null;
+      if (pp) return pp.d <= raio ? { de: [x[0], x[1]], para: [+pp.p.lat, +pp.p.lon], d: Math.round(pp.d) } : null;
+      const q = proj(o, x[0], x[1]); return q ? { de: [x[0], x[1]], para: q.p, d: Math.round(q.d) } : null;
+    };
     const paradaPerto = (rt, lat, lon) => {
       let b = null, bd = 1e9;
       for (const s of rt.paradas) { const d = dist([s.lat, s.lon], [lat, lon]); if (d < bd) { bd = d; b = s; } }
@@ -265,9 +280,9 @@
           const a = fimOp[0], b = iniOp[0], papel = {};
           if (a) papel[a.o.id] = "recebe"; if (b && !papel[b.o.id]) papel[b.o.id] = "recebe2";
           const passos = [`O ônibus da <b>${esc(rt.linha)}</b> já está com ${cap} pessoas quando chega${rua(par) ? " em <b>" + esc(rua(par)) + "</b>" : " no fim do caminho"}${par && par.horario ? " (~" + par.horario + ")" : ""}, e ainda entram ~${nPes(excesso)} por dia dali em diante.`];
-          if (a) passos.push(`<b>Opção 1 · outra rota pega o fim:</b> a <b>${esc(a.o.linha)}</b> passa a ${a.d} m desse trecho e tem ${vagasTxt(a.o)}. As ~${nPes(Math.min(excesso, a.o.vagas))} do fim passam a pegar a ${esc(a.o.linha)}.`);
-          if (b) passos.push(`<b>Opção ${a ? 2 : 1} · outra rota pega o começo:</b> o começo da ${esc(rt.linha)}${rua(parIni) ? " (" + esc(rua(parIni)) + ")" : ""}, ~${nPes(acc)}/dia, fica a ${b.d} m da <b>${esc(b.o.linha)}</b>, que tem ${vagasTxt(b.o)}. Se essas pessoas forem para a ${esc(b.o.linha)}, a ${esc(rt.linha)} chega no fim com lugar para quem está sobrando.`);
-          if (!a && !b) passos.push(`Nenhuma rota do mesmo grupo com vaga passa a até ${raio} m do fim nem do começo: precisa de ônibus extra ou dividir a rota.`);
+          if (a) passos.push(`<b>Opção 1 · outra rota pega o fim:</b> a <b>${esc(a.o.linha)}</b> tem parada a ${a.d} m a pé desse trecho (limite ${raio} m) e ${vagasTxt(a.o)}. As ~${nPes(Math.min(excesso, a.o.vagas))} do fim passam a pegar a ${esc(a.o.linha)}.`);
+          if (b) passos.push(`<b>Opção ${a ? 2 : 1} · outra rota pega o começo:</b> o começo da ${esc(rt.linha)}${rua(parIni) ? " (" + esc(rua(parIni)) + ")" : ""}, ~${nPes(acc)}/dia, fica a ${b.d} m a pé de uma parada da <b>${esc(b.o.linha)}</b> (limite ${raio} m), que tem ${vagasTxt(b.o)}. Se essas pessoas forem para a ${esc(b.o.linha)}, a ${esc(rt.linha)} chega no fim com lugar para quem está sobrando.`);
+          if (!a && !b) passos.push(`Nenhuma rota do mesmo grupo com vaga tem parada a até ${raio} m a pé do fim nem do começo: precisa de ônibus extra ou dividir a rota.`);
           const pessoas = [];
           if (a || !b) pessoas.push({ rotulo: "Quem embarca no fim (depois do " + cap + "º)", rt: rt.id, pontos: fim.map(e => [e.lat, e.lon]) });
           if (b) pessoas.push({ rotulo: "Quem embarca no começo", rt: rt.id, pontos: comeco.map(e => [e.lat, e.lon]) });
@@ -305,7 +320,7 @@
         titulo: `${rt.linha}: passar ${nPes(sobra)} para outra rota`,
         resumo: `Mover ~${nPes(leva)} da <b>${esc(rt.linha)}</b> para a <b>${esc(m0.o.linha)}</b>, que passa na mesma rua delas. A ${esc(rt.linha)} cai de ~${Math.round(rt.carga)} para ~${Math.round(rt.carga - leva)} por viagem.`,
         passos: [`A <b>${esc(rt.linha)}</b> leva em média <b>${fmt(rt.carga)}</b> por viagem (ideal ${cap}, ${lug} lugares): sobram ~${nPes(sobra)}.`,
-          ...ops.map((m, i) => `<b>Opção ${i + 1} · ${esc(m.o.linha)}</b> (${vagasTxt(m.o)}): ~${nPes(m.n)} da ${esc(rt.linha)} embarcam a no máximo ${m.dmax} m do caminho dela${parM(m) ? ", perto de " + esc(parM(m)) : ""}. Cabem ${Math.min(Math.round(m.n), m.o.vagas)}.`)],
+          ...ops.map((m, i) => `<b>Opção ${i + 1} · ${esc(m.o.linha)}</b> (${vagasTxt(m.o)}): ~${nPes(m.n)} da ${esc(rt.linha)} embarcam a no máximo ${m.dmax} m a pé de uma parada dela${parM(m) ? ", perto de " + esc(parM(m)) : ""}. Cabem ${Math.min(Math.round(m.n), m.o.vagas)}.`)],
         pessoas: ops.map((m, i) => ({ rotulo: `Opção ${i + 1}: quem pode ir para a ${m.o.linha}`, rt: rt.id, pontos: m.pts.map(p => [p[0], p[1]]) })),
         // opção 1 desenhada por último (fica por cima); setas só da opção 1 para não poluir
         destaques: ops.map((m, i) => [m, i]).reverse().flatMap(([m, i]) => [...segPerto(rt, m.pts, 120).map(pts => ({ pts, papel: "cheia" })), ...segPerto(m.o, m.pts, raio).map(pts => ({ pts, papel: i ? "recebe2" : "recebe" }))]),

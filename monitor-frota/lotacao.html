@@ -106,6 +106,13 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
   font: 700 12px var(--f-body); box-shadow: 0 1px 4px rgba(0,0,0,.6); text-shadow: 0 1px 2px rgba(0,0,0,.7); }
 .emb-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--panel); }
 #oEmbLista table { font-size: 13px; }
+.ed-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .ed-bar .btn { padding: 5px 10px; font-size: 13px; }
+.btn.on { background: var(--accent); color: #fff; } .ed-sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
+.ed-ins { font-size: 13px; margin-top: 6px; } #oEdBar { margin-bottom: 8px; padding: 8px 10px; border: 2px solid var(--accent); border-radius: 8px; background: var(--panel); }
+.ed-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; margin-top: 10px; }
+.ed-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 13px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.ed-card.on { box-shadow: 0 0 0 2px var(--accent); } .ed-card .tt { font-weight: 700; font-size: 14px; } .ed-tri { margin-top: 4px; } .ed-tri select { font: inherit; font-size: 12px; max-width: 100%; }
+#oEdBt { border-width: 2px; font-weight: 700; align-self: flex-end; }
 .msel { position: relative; } .msel-bt { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); min-width: 200px; max-width: 300px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msel-pop { position: absolute; z-index: 1000; top: 100%; left: 0; margin-top: 4px; width: 320px; max-height: 380px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .msel-pop[hidden] { display: none; } .msel-lst { overflow: auto; display: flex; flex-direction: column; }
@@ -193,12 +200,13 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
     <div class="bar">
       <label>Sentido<select id="oSent"><option value="IDA" selected>Ida</option><option value="VOLTA">Volta</option><option value="">Ida e volta</option></select></label>
       <label>Grupo<select id="oGrupo"><option value="">Todos</option><option value="ADM">ADM</option><option value="CT">CT (terceiros)</option><option value="TURNO|1">Turno 1</option><option value="TURNO|2">Turno 2</option></select></label>
-      <label>Raio<select id="oRaio"><option value="200">200 m</option><option value="300" selected>300 m</option><option value="400">400 m</option></select></label>
+      <label>A pé até a parada (máx.)<select id="oRaio"><option value="200">200 m</option><option value="300">300 m</option><option value="400">400 m</option><option value="500" selected>500 m</option></select></label>
       <label>Rotas<span class="msel"><button type="button" id="oRota" class="msel-bt">Todas as rotas</button>
         <span class="msel-pop" id="oRotaPop" hidden><input id="oRotaBusca" type="search" placeholder="buscar rota…" autocomplete="off">
           <span style="display:flex;gap:6px"><button type="button" class="btn" id="oRotaVis" style="padding:3px 8px;font-size:12px">Marcar as listadas</button><button type="button" class="btn" id="oRotaLimpa" style="padding:3px 8px;font-size:12px">Limpar (todas)</button></span>
           <span class="msel-lst" id="oRotaLst"></span></span></span></label>
       <label class="emb-tg"><input id="oEmb" type="checkbox"> 📍 Ver embarques dos passageiros</label>
+      <button type="button" class="btn" id="oEdBt" title="Simular mudanças: mexer no trajeto, nas paradas e mover passageiros entre as rotas escolhidas">✏️ Modo edição</button>
     </div>
     <div class="bar emb-bar" id="oEmbBar" hidden>
       <label>Período dos embarques<select id="oPer"><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="7" selected>Últimos 7 dias</option><option value="14">Últimos 14 dias</option><option value="30">Últimos 30 dias</option><option value="mes">Este mês</option><option value="data">Escolher datas…</option></select></label>
@@ -210,8 +218,10 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
     </div>
     <div class="kpis" id="oKpis"></div>
     <p class="base" id="oBase"></p>
+    <div id="oEdBar" hidden></div>
     <div id="oMapa" class="mapa grande"></div>
     <div class="leg" id="oLeg"></div>
+    <div id="oEd"></div>
     <div id="oEmbLista"></div>
     <div id="oLista" style="margin-top:10px"><div class="msg">Carregando…</div></div>
     <p class="note">Traçado e paradas: mapa de roteirização da TFleet, atualizado todo dia pelo fluxo "Coletar traçado das rotas" (rota nova no mapa entra sozinha). Pontos: onde o pessoal embarcou de verdade (ida) ou desceu (volta) no período, agrupados a cada ~100 m. Vaga = ideal (40) menos a média por viagem da rota; até 45 lugares aparece entre parênteses. Só sugere rota do mesmo grupo (ADM com ADM, CT com CT, turno com o mesmo turno). São sugestões para conferir com a operação antes de mudar.</p>
@@ -414,7 +424,7 @@ function grupoOk(f, grupo, turno) {
 // Calculo em lotacao-rotas.js (Otim.analisar). Mapa: Leaflet local + satelite MapTiler.
 const MAPTILER_KEY = "G2MUHW7Q8hatR3VYbHUz";
 let tracado = null, rpontos = [], garagensL = [], otimRes = null, otimErro = "", otimSel = -1, otimF = "", oMap = null, oLayer = null, otimEmb = localStorage.getItem("lota_otim_emb") === "1";
-let ROT_SEL = new Set(), ROT_OPC = [];
+let ROT_SEL = new Set(), ROT_OPC = [], otimRtsVis = [];
 let embL = null, embKey = "", embErro = "", embPes = {}, embPts = [];
 const CORES = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#bcf60c", "#fabebe", "#008080", "#e6beff", "#9a6324", "#fffac8", "#aaffc3"];
 let leafletP = null;
@@ -453,7 +463,7 @@ async function otimLoad(dias, capacidade) {
 }
 function otimCalc() {
   if (otimRes || !tracado || !window.Otim) return otimRes;
-  otimRes = Otim.analisar({ tracado, pontos: rpontos, garagens: garagensL, rotas: rows, cap: +$("#fCap").value || 40, lug: +$("#fLug").value || 45, raio: +$("#oRaio").value || 300 });
+  otimRes = Otim.analisar({ tracado, pontos: rpontos, garagens: garagensL, rotas: rows, cap: +$("#fCap").value || 40, lug: +$("#fLug").value || 45, raio: +$("#oRaio").value || 500 });
   return otimRes;
 }
 const TIPO_TXT = { LOTA_FIM: "Lota no fim da rota", MOVER: "Remanejar passageiros", SOBREPOSTA: "Rota sobrando no trecho" };
@@ -485,6 +495,8 @@ async function otimRender() {
   await carregaLeaflet();
   if (!oMap) oMap = novoMapa($("#oMapa"));
   oMap.invalidateSize();
+  otimRtsVis = rts;
+  if (window.OtimEd && OtimEd.ativo) return OtimEd.render();
   otimDesenha(oMap, rts, otimSel >= 0 ? res.sug[otimSel] : null, true);
 }
 // cartão da sugestão: o que fazer (resumo) + passo a passo + botões "ver pessoas"
@@ -493,7 +505,7 @@ function cartao(sg, i, fixo) {
     <div class="tt">${esc(sg.titulo)} <span class="chip">${TIPO_TXT[sg.tipo]}</span></div>
     <div class="oq"><b>O que fazer:</b> ${sg.resumo}</div>
     <ol class="passos">${sg.passos.map(p => `<li>${p}</li>`).join("")}</ol>
-    <div class="bar" style="margin:6px 0 0">${(sg.pessoas || []).map((p, k) => `<button type="button" class="btn vp" data-i="${i}" data-k="${k}">👥 ${esc(p.rotulo)}</button>`).join("")}${fixo ? "" : '<span class="muted">Clique no cartão para ver no mapa.</span>'}</div>
+    <div class="bar" style="margin:6px 0 0">${(sg.pessoas || []).map((p, k) => `<button type="button" class="btn vp" data-i="${i}" data-k="${k}">👥 ${esc(p.rotulo)}</button>`).join("")}${fixo ? "" : `<button type="button" class="btn ed-sg" data-i="${i}">✏️ Mexer nesta sugestão</button><span class="muted">Clique no cartão para ver no mapa.</span>`}</div>
     <div class="pes"></div></div>`;
 }
 // quem são as pessoas (com a senha de gestores): embarques da rota perto dos pontos da sugestão
@@ -514,6 +526,15 @@ async function verPessoas(btn) {
   } catch (err) { if (/senha/i.test(err.message)) gSenha = ""; box.innerHTML = `<p style="color:var(--crit)">${/senha/i.test(err.message) ? "Senha de gestores incorreta." : "Erro: " + esc(err.message) + " (rodou o lotacao-v6-otim.sql?)"}</p>`; }
 }
 document.addEventListener("click", e => { const b = e.target.closest(".vp"); if (b) { e.stopPropagation(); verPessoas(b); } }, true);
+// modo edição (otim-editor.js)
+document.addEventListener("click", async e => {
+  const b = e.target.closest(".ed-sg"); if (!b) return; e.stopPropagation();
+  const sg = otimRes.sug[+b.dataset.i];
+  ROT_SEL = new Set(sg.rotas.map(id => Otim.solta(otimRes.porId[id].linha))); $("#oSent").value = sg.sentido; otimSel = -1;
+  await otimRender();
+  OtimEd.abrir(sg.rotas.map(id => otimRes.porId[id]), sg);
+  $("#oMapa").scrollIntoView({ behavior: "smooth", block: "center" });
+}, true);
 const PAPEL_COR = { cheia: "#e5484d", sai: "#e5484d", recebe: "#30a46c", recebe2: "#3e9bff" };
 const PAPEL_TXT = { cheia: "rota cheia", sai: "rota que pode sair do trecho", recebe: "rota que recebe", recebe2: "outra opção que recebe" };
 // desenha rotas (+ destaque de uma sugestão) num mapa
@@ -764,6 +785,7 @@ function embPerUI() { const v = $("#oPer").value, [de, ate] = embPeriodo(); $("#
 $("#oPer").addEventListener("change", () => { embPerUI(); $("#oEmbLista").innerHTML = ""; otimRender(); });
 ["#oDe", "#oAte"].forEach(sel => $(sel).addEventListener("change", () => { $("#oEmbLista").innerHTML = ""; otimRender(); }));
 embPerUI();
+$("#oEdBt").addEventListener("click", () => { if (OtimEd.ativo) OtimEd.sair(); else { otimSel = -1; OtimEd.abrir(otimRtsVis.filter(r => ROT_SEL.size)); } });
 $("#oRaio").addEventListener("change", () => { otimRes = null; otimSel = -1; otimRender(); });
 $("#oEmb").checked = otimEmb; $("#oEmbBar").hidden = !otimEmb;
 $("#oEmb").addEventListener("change", () => { otimEmb = $("#oEmb").checked; $("#oEmbBar").hidden = !otimEmb; if (!otimEmb) $("#oEmbLista").innerHTML = ""; localStorage.setItem("lota_otim_emb", otimEmb ? "1" : "0"); otimRender(); });
@@ -1192,6 +1214,7 @@ $("#gateForm").addEventListener("submit", async e => {
 const abaIni = () => { const t = location.hash.slice(1) || store.get("lot_tab"); if (t && t !== "ocup") document.querySelector(`.tabs [data-tab="${t}"]`)?.click(); };
 if (store.get("lot_ok") === "1") { $("#gate").remove(); load(); abaIni(); }
 </script>
+<script src="otim-editor.js"></script>
 <script src="central-voltar.js"></script>
 </body>
 </html>
