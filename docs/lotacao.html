@@ -105,7 +105,12 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
 .emb-pt { display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid #fff; color: #fff;
   font: 700 12px var(--f-body); box-shadow: 0 1px 4px rgba(0,0,0,.6); text-shadow: 0 1px 2px rgba(0,0,0,.7); }
 .emb-box { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: var(--panel); }
-#oEmbLista table { font-size: 13px; } #oEmbLista .chip { background: var(--accent-soft); color: var(--accent); }
+#oEmbLista table { font-size: 13px; }
+.msel { position: relative; } .msel-bt { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); min-width: 200px; max-width: 300px; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msel-pop { position: absolute; z-index: 1000; top: 100%; left: 0; margin-top: 4px; width: 320px; max-height: 380px; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.msel-pop[hidden] { display: none; } .msel-lst { overflow: auto; display: flex; flex-direction: column; }
+.msel-lst label { flex-direction: row !important; align-items: center; gap: 8px !important; font-size: 13px !important; color: var(--ink) !important; padding: 3px 2px; cursor: pointer; }
+.msel-lst input { width: 16px; height: 16px; } #oEmbLista .chip { background: var(--accent-soft); color: var(--accent); }
 dialog.dd { border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(920px, calc(100vw - 32px)); max-height: calc(100vh - 48px); background: var(--panel); color: var(--ink); }
 dialog.dd::backdrop { background: rgba(10, 16, 22, .55); }
 .dd-h { display: flex; gap: 10px; align-items: start; justify-content: space-between; padding: 14px 16px 8px; position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 1; }
@@ -189,7 +194,10 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
       <label>Sentido<select id="oSent"><option value="IDA" selected>Ida</option><option value="VOLTA">Volta</option><option value="">Ida e volta</option></select></label>
       <label>Grupo<select id="oGrupo"><option value="">Todos</option><option value="ADM">ADM</option><option value="CT">CT (terceiros)</option><option value="TURNO|1">Turno 1</option><option value="TURNO|2">Turno 2</option></select></label>
       <label>Raio<select id="oRaio"><option value="200">200 m</option><option value="300" selected>300 m</option><option value="400">400 m</option></select></label>
-      <label>Rota<select id="oRota" style="max-width:280px"><option value="">Todas as rotas</option></select></label>
+      <label>Rotas<span class="msel"><button type="button" id="oRota" class="msel-bt">Todas as rotas</button>
+        <span class="msel-pop" id="oRotaPop" hidden><input id="oRotaBusca" type="search" placeholder="buscar rota…" autocomplete="off">
+          <span style="display:flex;gap:6px"><button type="button" class="btn" id="oRotaVis" style="padding:3px 8px;font-size:12px">Marcar as listadas</button><button type="button" class="btn" id="oRotaLimpa" style="padding:3px 8px;font-size:12px">Limpar (todas)</button></span>
+          <span class="msel-lst" id="oRotaLst"></span></span></span></label>
       <label class="emb-tg"><input id="oEmb" type="checkbox"> 📍 Ver embarques dos passageiros</label>
     </div>
     <div class="bar emb-bar" id="oEmbBar" hidden>
@@ -406,6 +414,7 @@ function grupoOk(f, grupo, turno) {
 // Calculo em lotacao-rotas.js (Otim.analisar). Mapa: Leaflet local + satelite MapTiler.
 const MAPTILER_KEY = "G2MUHW7Q8hatR3VYbHUz";
 let tracado = null, rpontos = [], garagensL = [], otimRes = null, otimErro = "", otimSel = -1, otimF = "", oMap = null, oLayer = null, otimEmb = localStorage.getItem("lota_otim_emb") === "1";
+let ROT_SEL = new Set(), ROT_OPC = [];
 let embL = null, embKey = "", embErro = "", embPes = {}, embPts = [];
 const CORES = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6", "#bcf60c", "#fabebe", "#008080", "#e6beff", "#9a6324", "#fffac8", "#aaffc3"];
 let leafletP = null;
@@ -457,10 +466,10 @@ async function otimRender() {
   const res = otimCalc(); if (!res) return;
   const sen = $("#oSent").value, grp = $("#oGrupo").value;
   if (otimEmb) await embLoad();
-  const q = otimRotasLista(res, sen, grp);
-  const okR = rt => (!sen || rt.sentido === sen) && grupoOk(grp, rt.grupo, rt.turno) && (!q || Otim.solta(rt.linha) === q);
+  otimRotasLista(res, sen, grp);
+  const okR = rt => (!sen || rt.sentido === sen) && grupoOk(grp, rt.grupo, rt.turno) && rotaOk(rt.linha);
   const rts = res.rotas.filter(okR);
-  const sugs = res.sug.filter(sg => (!sen || sg.sentido === sen) && grupoOk(grp, sg.grupo, sg.turno) && (!q || sg.rotas.some(id => Otim.solta(res.porId[id].linha) === q)));
+  const sugs = res.sug.filter(sg => (!sen || sg.sentido === sen) && grupoOk(grp, sg.grupo, sg.turno) && (!ROT_SEL.size || sg.rotas.some(id => rotaOk(res.porId[id].linha))));
   const vis = sugs.filter(sg => !otimF || sg.tipo === otimF);
   const n = t => sugs.filter(sg => sg.tipo === t).length;
   const kpi = (cls, val, tit, sub, f) => `<button type="button" class="kpi ${cls}${otimF === f ? " on" : ""}" data-f="${f}"><b>${val}</b><span><b style="font-size:14px;color:inherit;display:inline">${tit}</b><br>${sub}</span></button>`;
@@ -561,7 +570,7 @@ function otimDesenha(m, rts, sg, ajusta) {
       const perto = alvo.filter(x => Otim.dist(x, c) < 5000); if (perto.length) alvo = perto;
     }
     m.stop();   // sem isso, a animação do enquadramento anterior termina por cima deste
-    if (!sg && m === oMap && otimEmb && $("#oRota").value && embPts.length) alvo = embFoco(embPts.map(x => [x.lat, x.lon]));
+    if (!sg && m === oMap && otimEmb && ROT_SEL.size && embPts.length) alvo = embFoco(embPts.map(x => [x.lat, x.lon]));
     if (alvo && alvo.length) m.fitBounds(L.latLngBounds(alvo).pad(.25), { maxZoom: 17, animate: false });
     else if (g.getLayers().length) m.fitBounds(g.getBounds().pad(.05), { animate: false });
   }
@@ -588,23 +597,42 @@ async function embLoad() {
   try { embL = await api("rpc/otim_embarques", { p_de: de, p_ate: ate }); embErro = ""; embKey = k; embPes = {}; }
   catch (e) { embL = []; embKey = ""; embErro = /otim_embarques|function|404/i.test(e.message) ? "falta rodar o lotacao-v14-otim-embarques.sql no Supabase" : e.message; }
 }
-// lista suspensa de rotas: as do traçado + as que tiveram embarque, só do grupo/sentido escolhido
+// rotas: escolha de VÁRIAS ao mesmo tempo (vazio = todas). Lista = traçado + rotas com embarque, do grupo/sentido escolhido
+const rotaOk = linha => !ROT_SEL.size || ROT_SEL.has(Otim.solta(linha));
 function otimRotasLista(res, sen, grp) {
-  const sel = $("#oRota"), atual = sel.value, m = new Map();
+  const m = new Map();
   for (const rt of res.rotas) if ((!sen || rt.sentido === sen) && grupoOk(grp, rt.grupo, rt.turno)) m.set(Otim.solta(rt.linha), Otim.norm(rt.linha));
   if (otimEmb) for (const e of embL || []) if ((!sen || e.sentido === sen) && grupoOk(grp, e.grupo, Otim.turnoDe(e.tipolinha))) { const k = Otim.solta(e.linha); if (!m.has(k)) m.set(k, Otim.norm(e.linha)); }
-  const l = [...m].sort((a, b) => a[1].localeCompare(b[1], "pt-BR", { numeric: true }));
-  sel.innerHTML = `<option value="">Todas as rotas (${l.length})</option>` + l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join("");
-  sel.value = m.has(atual) ? atual : "";
-  return sel.value;
+  ROT_OPC = [...m].sort((a, b) => a[1].localeCompare(b[1], "pt-BR", { numeric: true }));
+  for (const k of [...ROT_SEL]) if (!m.has(k)) ROT_SEL.delete(k);
+  rotaBotao(); rotaLista();
 }
+function rotaNome(k) { const o = ROT_OPC.find(x => x[0] === k); return o ? o[1] : k; }
+function rotaBotao() {
+  $("#oRota").textContent = !ROT_SEL.size ? `Todas as rotas (${ROT_OPC.length})` : ROT_SEL.size === 1 ? rotaNome([...ROT_SEL][0]) : `${ROT_SEL.size} rotas: ${[...ROT_SEL].map(rotaNome).join(", ")}`;
+  $("#oRota").title = [...ROT_SEL].map(rotaNome).join("\n");
+}
+function rotaLista() {
+  const q = Otim.norm($("#oRotaBusca").value);
+  const l = ROT_OPC.filter(([k, n]) => !q || n.includes(q));
+  $("#oRotaLst").innerHTML = l.length ? l.map(([k, n]) => `<label><input type="checkbox" value="${esc(k)}"${ROT_SEL.has(k) ? " checked" : ""}>${esc(n)}</label>`).join("") : '<span class="muted">Nenhuma rota.</span>';
+}
+let rotaT = 0;
+function rotaMudou() { rotaBotao(); clearTimeout(rotaT); rotaT = setTimeout(() => { otimSel = -1; $("#oEmbLista").innerHTML = ""; otimRender(); }, 350); }
+$("#oRota").addEventListener("click", e => { e.stopPropagation(); const pop = $("#oRotaPop"); pop.hidden = !pop.hidden; if (!pop.hidden) { $("#oRotaBusca").value = ""; rotaLista(); $("#oRotaBusca").focus(); } });
+$("#oRotaPop").addEventListener("click", e => e.stopPropagation());
+document.addEventListener("click", () => { $("#oRotaPop").hidden = true; });
+$("#oRotaBusca").addEventListener("input", rotaLista);
+$("#oRotaLst").addEventListener("change", e => { const c = e.target; if (!c.value) return; c.checked ? ROT_SEL.add(c.value) : ROT_SEL.delete(c.value); rotaMudou(); });
+$("#oRotaVis").addEventListener("click", () => { document.querySelectorAll("#oRotaLst input").forEach(c => { c.checked = true; ROT_SEL.add(c.value); }); rotaMudou(); });
+$("#oRotaLimpa").addEventListener("click", () => { ROT_SEL.clear(); rotaLista(); rotaMudou(); });
 // junta as situações do mesmo ponto (~110 m) da mesma linha/sentido
 function embPontos() {
-  const sen = $("#oSent").value, grp = $("#oGrupo").value, rs = $("#oRota").value, sit = $("#oSit").value, P = new Map();
+  const sen = $("#oSent").value, grp = $("#oGrupo").value, sit = $("#oSit").value, P = new Map();
   for (const e of embL || []) {
     if (sen && e.sentido !== sen) continue;
     if (!grupoOk(grp, e.grupo, Otim.turnoDe(e.tipolinha))) continue;
-    if (rs && Otim.solta(e.linha) !== rs) continue;
+    if (!rotaOk(e.linha)) continue;
     if (sit && e.situacao !== sit) continue;
     const k = e.linha + "|" + e.sentido + "|" + Math.round(e.lat * 1000) + ":" + Math.round(e.lon * 1000);
     let p = P.get(k);
@@ -623,10 +651,12 @@ function embFoco(alvo) {   // tira ponto solto longe do resto (ex.: na mina)
 function embDesenha(g) {
   embPts = embPontos();
   const ver = ["rota", "fora", "nao_cad"];
+  const porRota = ROT_SEL.size > 1, corR = {};   // várias rotas: cor = rota (para cruzar), situação no clique
+  if (porRota) [...ROT_SEL].forEach((k, i) => corR[k] = CORES[i % CORES.length]);
   for (const p of embPts) {
     const dom = ver.reduce((a, b) => (p.por[b] || 0) > (p.por[a] || 0) ? b : a, "rota"), d = Math.round(Math.min(20 + Math.sqrt(p.pessoas) * 6, 44));
     const mix = ver.filter(k => p.por[k]).length > 1;
-    const bg = mix ? `conic-gradient(${(() => { let a = 0; return ver.filter(k => p.por[k]).map(k => { const b = a + p.por[k] / p.pessoas * 360, t = `${SIT_COR[k]} ${a}deg ${b}deg`; a = b; return t; }).join(","); })()})` : SIT_COR[dom];
+    const bg = porRota ? (corR[Otim.solta(p.linha)] || "#9aa5b1") : mix ? `conic-gradient(${(() => { let a = 0; return ver.filter(k => p.por[k]).map(k => { const b = a + p.por[k] / p.pessoas * 360, t = `${SIT_COR[k]} ${a}deg ${b}deg`; a = b; return t; }).join(","); })()})` : SIT_COR[dom];
     const vol = p.sentido === "VOLTA" ? "descem" : "embarcam";
     L.marker([p.lat, p.lon], { riseOnHover: true, icon: L.divIcon({ className: "", iconSize: [d, d], iconAnchor: [d / 2, d / 2],
       html: `<div class="emb-pt" style="width:${d}px;height:${d}px;background:${bg}">${p.pessoas}</div>` }) })
@@ -646,7 +676,9 @@ function embDesenha(g) {
   for (const p of embPts) { pes += p.pessoas; for (const k in p.por) tot[k] += p.por[k]; }
   $("#oEmbInfo").innerHTML = embErro ? `<span style="color:var(--crit)">Embarques: ${esc(embErro)}</span>`
     : `${embPerTxt()}: <b>${embPts.length}</b> ponto(s) · ${ver.filter(k => tot[k]).map(k => `<span style="color:${SIT_COR[k]}">●</span> ${tot[k]} ${SIT_TXT[k]}`).join(" · ") || "nenhum embarque com GPS nesse filtro"}`;
-  $("#oNomesRota").hidden = !$("#oRota").value;
+  $("#oNomesRota").hidden = !ROT_SEL.size;
+  $("#oNomesRota").textContent = ROT_SEL.size > 1 ? "👥 Nomes das rotas escolhidas" : "👥 Nomes de toda a rota";
+  if (porRota) $("#oEmbInfo").innerHTML += "<br>" + [...ROT_SEL].map(k => `<span style="color:${corR[k]}">⬤</span> ${esc(rotaNome(k))}`).join(" · ") + ' <span class="muted">(cor = rota; clique no ponto para ver da rota / fora / não cadastrado)</span>';
 }
 function senhaGest() {
   if (!gSenha) gSenha = $("#gSenha").value || prompt("Senha de gestores para ver os nomes:") || "";
@@ -664,9 +696,9 @@ function sitTxt(x) {
 function embTabela(tit, l, comPonto) {
   const sit = $("#oSit").value; l = l.filter(x => !sit || x.situacao === sit);
   $("#oEmbLista").innerHTML = `<div class="emb-box"><p style="margin:0 0 6px"><b>${tit}</b> · ${embPerTxt()} · ${l.length} pessoa(s) <button type="button" class="btn" style="padding:2px 10px;margin-left:8px" onclick="this.closest('.emb-box').remove()">fechar</button></p>` +
-    (l.length ? `<div class="gl-wrap"><table class="gl"><tr><th>Nome</th><th>Matrícula</th><th>Empresa</th><th>Situação</th><th>Vezes</th>${comPonto ? "" : "<th>Pontos</th>"}<th>Dias</th><th>Horário (mais comum · faixa)</th><th>Último</th>${comPonto ? "<th></th>" : ""}</tr>` +
+    (l.length ? `<div class="gl-wrap"><table class="gl"><tr><th>Nome</th><th>Matrícula</th><th>Empresa</th><th>Situação</th><th>Vezes</th>${comPonto ? "" : (ROT_SEL.size > 1 ? "<th>Rota</th>" : "") + "<th>Pontos</th>"}<th>Dias</th><th>Horário (mais comum · faixa)</th><th>Último</th>${comPonto ? "<th></th>" : ""}</tr>` +
       l.map(x => `<tr><td data-l="Nome">${esc(x.nome || "–")}${/ITINER/i.test(x.tipopassageiro || "") ? ' <span class="chip">ITINERANTE</span>' : ""}</td><td data-l="Matrícula">${esc(x.matricula || "–")}</td>
-        <td data-l="Empresa">${esc(x.empresa || "–")}</td><td data-l="Situação">${sitTxt(x)}</td><td data-l="Vezes"><b>${x.vezes}</b></td>${comPonto ? "" : `<td data-l="Pontos">${x.pontos}</td>`}<td data-l="Dias">${x.dias}</td>
+        <td data-l="Empresa">${esc(x.empresa || "–")}</td><td data-l="Situação">${sitTxt(x)}</td><td data-l="Vezes"><b>${x.vezes}</b></td>${comPonto ? "" : (ROT_SEL.size > 1 ? `<td data-l="Rota">${esc(Otim.norm(x.linha))}</td>` : "") + `<td data-l="Pontos">${x.pontos}</td>`}<td data-l="Dias">${x.dias}</td>
         <td data-l="Horário">${esc(x.hora || "–")} · ${esc(x.hora_min || "")}–${esc(x.hora_max || "")}</td><td data-l="Último">${dBR(x.ultimo)}</td>${comPonto ? `<td><a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank" rel="noopener">mapa</a></td>` : ""}</tr>`).join("") + "</table></div>"
       : '<p class="muted">Ninguém nesse filtro.</p>') + "</div>";
   $("#oEmbLista").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -681,20 +713,20 @@ async function embNomes(p) {
 }
 $("#oNomesRota").addEventListener("click", async () => {
   if (!senhaGest()) return;
-  const rs = $("#oRota").value, sen = $("#oSent").value;
-  const linhas = [...new Set((embL || []).filter(e => Otim.solta(e.linha) === rs && (!sen || e.sentido === sen)).map(e => e.linha + "|" + e.sentido))];
+  const sen = $("#oSent").value;
+  const linhas = [...new Set((embL || []).filter(e => ROT_SEL.has(Otim.solta(e.linha)) && (!sen || e.sentido === sen)).map(e => e.linha + "|" + e.sentido))];
   $("#oEmbLista").innerHTML = '<p class="muted">Carregando nomes…</p>';
   try {
     const P = new Map();
     for (const ls of linhas) { const [linha, sentido] = ls.split("|");
       for (const x of await embPessoas(linha, sentido)) {
-        const k = (x.matricula || "N:" + x.nome) + "|" + sentido; let a = P.get(k);
-        if (!a) P.set(k, a = { ...x, vezes: 0, pontos: 0, dias: 0, _v: 0 });
+        const k = (x.matricula || "N:" + x.nome) + "|" + sentido + "|" + linha; let a = P.get(k);
+        if (!a) P.set(k, a = { ...x, linha, vezes: 0, pontos: 0, dias: 0, _v: 0 });
         a.vezes += x.vezes; a.pontos++; a.dias = Math.max(a.dias, x.dias);
         if (x.vezes > a._v) { a._v = x.vezes; a.hora = x.hora; }
         if (x.hora_min < a.hora_min) a.hora_min = x.hora_min; if (x.hora_max > a.hora_max) a.hora_max = x.hora_max; if (x.ultimo > a.ultimo) a.ultimo = x.ultimo;
       } }
-    embTabela(`${esc($("#oRota").selectedOptions[0].textContent)}${sen ? " · " + sen : ""} · todos os passageiros`, [...P.values()].sort((a, b) => b.vezes - a.vezes || String(a.nome).localeCompare(b.nome)), false);
+    embTabela(`${esc([...ROT_SEL].map(rotaNome).join(", "))}${sen ? " · " + sen : ""} · todos os passageiros`, [...P.values()].sort((a, b) => b.vezes - a.vezes || String(a.nome).localeCompare(b.nome)), false);
   } catch (err) { if (/senha/i.test(err.message)) gSenha = ""; $("#oEmbLista").innerHTML = `<p style="color:var(--crit)">${/senha/i.test(err.message) ? "Senha de gestores incorreta." : "Erro: " + esc(err.message)}</p>`; }
 });
 // detalhe da rota (aba Ocupação): mapa da propria rota + sugestões dela
@@ -727,7 +759,7 @@ $("#oLista").addEventListener("click", e => {
   otimSel = otimSel === +c.dataset.i ? -1 : +c.dataset.i; otimRender();
   $("#oMapa").scrollIntoView({ behavior: "smooth", block: "start" });
 });
-["#oSent", "#oGrupo", "#oRota", "#oSit"].forEach(sel => $(sel).addEventListener("change", () => { otimSel = -1; $("#oEmbLista").innerHTML = ""; otimRender(); }));
+["#oSent", "#oGrupo", "#oSit"].forEach(sel => $(sel).addEventListener("change", () => { otimSel = -1; $("#oEmbLista").innerHTML = ""; otimRender(); }));
 function embPerUI() { const v = $("#oPer").value, [de, ate] = embPeriodo(); $("#oDe").value = de; $("#oAte").value = ate; $("#oDe").disabled = $("#oAte").disabled = v !== "data"; }
 $("#oPer").addEventListener("change", () => { embPerUI(); $("#oEmbLista").innerHTML = ""; otimRender(); });
 ["#oDe", "#oAte"].forEach(sel => $(sel).addEventListener("change", () => { $("#oEmbLista").innerHTML = ""; otimRender(); }));
