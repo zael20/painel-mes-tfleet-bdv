@@ -163,7 +163,7 @@
   ED.sair = function () {
     ED.ativo = false; tmp = []; $("#oEdBt").classList.remove("on"); $("#oEdBt").textContent = "✏️ Modo edição";
     $("#oEd").innerHTML = ""; $("#oEdBar").innerHTML = ""; $("#oEdBar").hidden = true; $("#oKpis").hidden = false; $("#oLista").hidden = false; $("#oSugBox").hidden = false;
-    ED.full = false; ED.verSug = false; telaCheia();
+    ED.full = false; ED.verSug = false; ED.limpo = false; telaCheia();
     if (oMap) { oMap.off("click", clique); oMap.off("moveend", aoMover); oMap.getContainer().style.cursor = ""; }
     otimRender();
   };
@@ -229,6 +229,16 @@
     oMap.off("moveend", aoMover); if (modo === "linha") oMap.on("moveend", aoMover);
     const C = contas();
     let linhasAtiva = [];
+    if (ED.limpo) {   // só as linhas das rotas, sem pontos, paradas nem GPS
+      for (const r of R) {
+        L.polyline(r.pontos, { color: "#fff", weight: 7, opacity: .6, interactive: false }).addTo(g);
+        L.polyline(r.pontos, { color: r.cor, weight: 4 }).bindTooltip(`<b>${esc(r.linha)}</b>`, { sticky: true }).addTo(g);
+      }
+      painel(C);
+      $("#oLeg").innerHTML = R.map(r => `<span><i style="background:${r.cor};height:4px"></i>${esc(r.linha)}</span>`).join("") + '<span class="muted">· só as linhas (🧹 de novo mostra tudo)</span>';
+      if (ajusta) { const b = L.latLngBounds(R.flatMap(r => r.pontos)); if (b.isValid()) oMap.fitBounds(b.pad(.1), { animate: false }); }
+      return;
+    }
     for (const r of R) {
       const mexeu = JSON.stringify(r.pontos) !== JSON.stringify(r.orig.pontos);
       if (mexeu) L.polyline(r.orig.pontos, { color: "#9aa5b1", weight: 3, opacity: .8, dashArray: "6 6" }).bindTooltip(`${esc(r.linha)} · traçado original`).addTo(g);
@@ -392,6 +402,7 @@
         : `<div class="muted">Nenhuma sugestão para estas rotas neste sentido (nenhuma passa do ideal no caminho nem tem trecho sobrando).</div>`) + `</div>`;
     bar.innerHTML = `<div class="ed-bar">
       <button type="button" class="btn${ED.full ? " on" : ""}" data-a="tela" title="Esc também sai">${ED.full ? "🗗 Sair da tela cheia" : "⛶ Tela cheia"}</button>
+      <button type="button" class="btn${ED.limpo ? " on" : ""}" data-a="limpo" title="Esconde pontos, paradas, GPS e passageiros">🧹 Só as linhas</button>
       <button type="button" class="btn${ED.verSug ? " on" : ""}" data-a="sug">💡 Sugestão${ED.sugs.length ? " (" + ED.sugs.length + ")" : ""}</button>
       <span class="ed-sep"></span>
       <span class="muted">Rota ativa:</span> ${R.map(x => `<button type="button" class="btn ed-r${x.id === ativa ? " on" : ""}" data-r="${esc(x.id)}" style="border-color:${x.cor}"><span style="color:${x.cor}">⬤</span> ${esc(x.linha)}</button>`).join("")}
@@ -417,6 +428,7 @@
     bar.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
       const a = b.dataset.a;
       if (a === "tela") { ED.full = !ED.full; telaCheia(); return render(false); }
+      if (a === "limpo") { ED.limpo = !ED.limpo; return render(false); }
       if (a === "sug") { ED.verSug = !ED.verSug; return render(false); }
       if (a === "conclui") return concluiTrecho();
       if (a === "cancela") { tmp = []; modo = "linha"; return render(false); }
