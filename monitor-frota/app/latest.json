@@ -5,13 +5,6 @@
   "notes": "Mostra no Monitor quantos apps da pasta do GitHub estao instalados (ex.: Apps GitHub 4/4) e avisa o painel quando muda. Passa a rodar tambem no Android 7.",
   "apps": [
     {
-      "pkg": "br.com.tfleet.apontamentomobile",
-      "name": "Apontamento Mobile",
-      "versionCode": 104,
-      "versionName": "9.6.0",
-      "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/Bdv-9.6.0.apk"
-    },
-    {
       "pkg": "br.com.araujoabreu.poolmotorista",
       "name": "POOL Motorista",
       "versionCode": 4,
@@ -24,13 +17,6 @@
       "versionCode": 2071,
       "versionName": "1.5.3",
       "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/rustdesk-1.5.3-aarch64.apk"
-    },
-    {
-      "pkg": "br.com.tfleet.trackering",
-      "name": "TFleet Tracker",
-      "versionCode": 58,
-      "versionName": "3.2.3",
-      "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/tracker.apk"
     }
   ]
 }
