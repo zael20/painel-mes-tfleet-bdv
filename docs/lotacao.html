@@ -109,6 +109,19 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
 .ed-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .ed-bar .btn { padding: 5px 10px; font-size: 13px; }
 .btn.on { background: var(--accent); color: #fff; } .ed-sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
 .ed-ins { font-size: 13px; margin-top: 6px; } #oEdBar { margin-bottom: 8px; padding: 8px 10px; border: 2px solid var(--accent); border-radius: 8px; background: var(--panel); }
+.sgbox { border: 2px solid #8e4ec6; border-radius: 8px; background: var(--panel); padding: 10px 12px; margin: 8px 0; }
+.sgbox h4 { margin: 0 0 6px; font-size: 15px; } .sgbox table { font-size: 13px; border-collapse: collapse; margin: 4px 0 8px; } .sgbox td, .sgbox th { padding: 2px 10px 2px 0; text-align: left; }
+.sgbox ol { margin: 4px 0 8px; padding-left: 20px; } .sgbox li { margin: 4px 0; } .sgbox .btn { padding: 2px 10px; font-size: 12px; margin-left: 6px; }
+.ed-sgl { margin-top: 8px; padding: 8px; border: 1px dashed #8e4ec6; border-radius: 6px; font-size: 13px; } .ed-sgl > div { margin: 5px 0; } .ed-sgl .btn { padding: 2px 8px; font-size: 12px; }
+section.ed-full { position: fixed; inset: 0; z-index: 1500; margin: 0; max-width: none; width: auto; border-radius: 0; background: var(--bg); padding: 8px; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr) auto auto auto; grid-template-areas: "m b" "l b" "e b" "x b"; gap: 4px 10px; }
+section.ed-full > :not(#oEdBar):not(#oMapa):not(#oLeg):not(#oEd):not(#oEmbLista) { display: none !important; }
+body.ed-full-on #tf-voltar-central { display: none !important; }
+section.ed-full #oEdBar { grid-area: b; overflow: auto; margin: 0; } section.ed-full #oMapa { grid-area: m; height: auto; min-height: 0; margin: 0; }
+section.ed-full #oLeg { grid-area: l; font-size: 12px; } section.ed-full #oEd { grid-area: e; max-height: 30vh; overflow: auto; } section.ed-full #oEmbLista { grid-area: x; max-height: 25vh; overflow: auto; }
+section.ed-full .ed-cards { margin-top: 0; } section.ed-full .ed-bar { flex-direction: column; align-items: stretch; } section.ed-full .ed-sep { display: none; }
+@media (max-width: 800px) { section.ed-full { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "b" "m" "l" "e" "x"; }
+  section.ed-full #oEdBar { max-height: 28vh; } section.ed-full .ed-bar { flex-direction: row; } section.ed-full #oEd { max-height: 24vh; } }
 .ed-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 8px; margin-top: 10px; }
 .ed-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 13px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
 .ed-card.on { box-shadow: 0 0 0 2px var(--accent); } .ed-card .tt { font-weight: 700; font-size: 14px; } .ed-tri { margin-top: 4px; } .ed-tri select { font: inherit; font-size: 12px; max-width: 100%; }
@@ -221,6 +234,7 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
       <span class="muted" id="oEmbInfo"></span>
     </div>
     <div class="kpis" id="oKpis"></div>
+    <div id="oSugBox"></div>
     <p class="base" id="oBase"></p>
     <div id="oEdBar" hidden></div>
     <div id="oMapa" class="mapa grande"></div>
@@ -491,6 +505,7 @@ async function otimRender() {
     kpi("warn", n("MOVER"), "Remanejar", "rota cheia com outra de vaga na mesma rua", "MOVER") +
     kpi("info", n("SOBREPOSTA"), "Rota sobrando", "trechos onde uma rota a menos dá conta", "SOBREPOSTA") +
     kpi("", rts.length, "Rotas com traçado", "no mapa de roteirização", "");
+  otimSugBox(rts, sugs, res);
   const semOcc = rts.filter(r => !r.occ).length;
   $("#oBase").innerHTML = `Traçado de ${res.ultimaColeta ? res.ultimaColeta.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "–"} · ${rpontos.length} pontos de embarque no período${semOcc ? ` · ${semOcc} rota(s) do mapa sem viagem no BDV nesse período (aparecem cinza)` : ""}${otimErro ? ` · <span style="color:var(--crit)">${esc(otimErro)}</span>` : ""}. Mostrando ${vis.length} de ${sugs.length} sugestões.`;
   $("#oLista").innerHTML = vis.length ? vis.map(sg => cartao(sg, res.sug.indexOf(sg))).join("")
@@ -502,6 +517,31 @@ async function otimRender() {
   otimRtsVis = rts;
   if (window.OtimEd && OtimEd.ativo) return OtimEd.render();
   otimDesenha(oMap, rts, otimSel >= 0 ? res.sug[otimSel] : null, true);
+}
+// sugestão automática para as rotas escolhidas no filtro (só para ver; usar como base no modo edição)
+function otimSugBox(rts, sugs, res) {
+  const box = $("#oSugBox");
+  if (!ROT_SEL.size || !rts.length) { box.innerHTML = ""; return; }
+  const cap = +$("#fCap").value || 40, com = rts.filter(r => r.occ), tot = com.reduce((s, r) => s + r.carga, 0), n = com.length;
+  const geral = n < 2 ? "" : tot <= (n - 1) * cap ? `Juntas levam ~${fmt(tot)} por viagem: caberia em ${n - 1} ônibus de ${cap}, se caminhos e horários baterem (veja "Rota sobrando").`
+    : tot > n * cap ? `Juntas levam ~${fmt(tot)} por viagem, mais que ${n} × ${cap}: falta lugar, o caminho é ônibus extra ou dividir rota.`
+    : `Juntas levam ~${fmt(tot)} por viagem para ${n * cap} lugares ideais: dá para equilibrar entre elas.`;
+  box.innerHTML = `<div class="sgbox"><h4>💡 Sugestão de otimização das ${rts.length} rota(s) escolhida(s) <span class="muted" style="font-weight:400;font-size:13px">· só para ver, nada muda</span></h4>
+    <table><tr><th>Rota</th><th>Média/viagem</th><th>Ônibus/dia</th><th>Vagas até ${cap}</th></tr>${rts.map(r => `<tr><td>${esc(r.linha)} · ${r.sentido}</td><td>${r.occ ? fmt(r.carga) : "–"}</td><td>${r.occ ? r.occ.onibus || 1 : "–"}</td>
+      <td style="color:${!r.occ ? "inherit" : r.vagas < 0 ? "var(--crit)" : r.vagas < 5 ? "#b7791f" : "var(--good)"}">${r.occ ? (r.vagas < 0 ? "passa " + -r.vagas : r.vagas) : "sem viagem"}</td></tr>`).join("")}</table>
+    ${geral ? `<p style="margin:0 0 6px">${geral}</p>` : ""}
+    ${sugs.length ? `<b>O que a análise sugere:</b><ol>${sugs.map(sg => { const i = res.sug.indexOf(sg); return `<li><span class="chip">${TIPO_TXT[sg.tipo]}</span> ${sg.resumo}<button type="button" class="btn sgv${i === otimSel ? " on" : ""}" data-i="${i}">👁 Ver no mapa</button></li>`; }).join("")}</ol>
+      <button type="button" class="btn" id="oSugEd" style="margin:0;padding:5px 12px;font-size:13px">✏️ Usar como base no modo edição</button> <span class="muted" style="font-size:12px">abre o modo edição já com essas mudanças simuladas; dá para ajustar ou voltar ao original.</span>`
+      : `<p class="muted" style="margin:0">Nenhuma mudança sugerida para essas rotas neste filtro: ninguém passa do ideal no caminho e não há trecho com rota sobrando.</p>`}</div>`;
+  box.querySelectorAll(".sgv").forEach(b => b.onclick = () => { otimSel = otimSel === +b.dataset.i ? -1 : +b.dataset.i; otimRender(); $("#oMapa").scrollIntoView({ behavior: "smooth", block: "start" }); });
+  const ed = box.querySelector("#oSugEd");
+  if (ed) ed.onclick = async () => {
+    const ids = new Set(rts.map(r => r.id)); sugs.forEach(sg => sg.rotas.forEach(id => ids.add(id)));
+    let lst = [...ids].map(id => res.porId[id]).filter(r => r && (!$("#oSent").value || r.sentido === $("#oSent").value));
+    if (lst.length > 6) lst = lst.filter(r => rts.includes(r)).concat(lst.filter(r => !rts.includes(r))).slice(0, 6);
+    otimSel = -1; await OtimEd.abrir(lst, sugs);
+    $("#oMapa").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
 }
 // cartão da sugestão: o que fazer (resumo) + passo a passo + botões "ver pessoas"
 function cartao(sg, i, fixo) {

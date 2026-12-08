@@ -6,7 +6,7 @@
   const LIM = 500;            // máximo a pé até a parada (m)
   const VEL_PAD = 25;         // km/h na cidade quando não há GPS do Monitor
   const PARADA_MIN = 0.5;     // minutos por parada (abre/fecha porta)
-  const ED = window.OtimEd = { ativo: false };
+  const ED = window.OtimEd = { ativo: false, full: false, verSug: false, sugs: [] };
   let R = [];                 // rotas em edição
   let P = [];                 // pontos de embarque (da rota original) [{id, rota, dest, lat, lon, dia, pessoas, vezes, hora}]
   let ativa = null, modo = "linha", tmp = [], hist = [], chave = "", vivo = 0;
@@ -118,26 +118,42 @@
       const sv = JSON.parse(localStorage.getItem(chave) || "null");
       if (sv && !sg) { for (const x of sv.rotas || []) { const r = porId(x.id); if (r) { r.pontos = x.pontos; r.paradas = x.paradas; } } for (const [id, d] of sv.mov || []) { const p = P.find(q => q.id === id); if (p && porId(d)) p.dest = d; } ED.aviso = "Simulação salva neste navegador carregada. ⟲ volta ao original."; }
     } catch (e) { /* ignora */ }
-    if (sg) aplicaSugestao(sg);
-    $("#oKpis").hidden = true; $("#oLista").hidden = true;
+    ED.sugs = (otimRes && otimRes.sug || []).filter(x => x.sentido === R[0].sentido && porId(x.principal) && sugMov(x).length);
+    const sgs = [].concat(sg || []);
+    sgs.forEach(aplicaSugestao);
+    if (sgs.length > 1) ED.aviso = `${sgs.length} sugestões aplicadas como base: pessoas já movidas. Ajuste à vontade ou ⟲ volta ao original.`;
+    $("#oKpis").hidden = true; $("#oLista").hidden = true; $("#oSugBox").hidden = true;
     render(true);
     carregaTrilhas();
   };
   ED.sair = function () {
     ED.ativo = false; tmp = []; $("#oEdBt").classList.remove("on"); $("#oEdBt").textContent = "✏️ Modo edição";
-    $("#oEd").innerHTML = ""; $("#oEdBar").innerHTML = ""; $("#oEdBar").hidden = true; $("#oKpis").hidden = false; $("#oLista").hidden = false;
+    $("#oEd").innerHTML = ""; $("#oEdBar").innerHTML = ""; $("#oEdBar").hidden = true; $("#oKpis").hidden = false; $("#oLista").hidden = false; $("#oSugBox").hidden = false;
+    ED.full = false; ED.verSug = false; telaCheia();
     if (oMap) { oMap.off("click", clique); oMap.off("moveend", aoMover); oMap.getContainer().style.cursor = ""; }
     otimRender();
   };
   // sugestão da IA -> já começa com as pessoas movidas para a rota que recebe
-  function aplicaSugestao(sg) {
+  // quais pontos a sugestão move (sem aplicar): [{p, de, para}]
+  function sugMov(sg) {
     const rec = Object.keys(sg.papel || {}).find(id => sg.papel[id] === "recebe") || Object.keys(sg.papel || {}).find(id => sg.papel[id] === "recebe2");
     const de = porId(sg.principal), para = rec && porId(rec);
-    if (!de || !para || sg.tipo === "SOBREPOSTA" && sg.papel[sg.principal] !== "sai") return;
+    if (!de || !para || sg.tipo === "SOBREPOSTA" && sg.papel[sg.principal] !== "sai") return [];
     const alvo = sg.tipo === "LOTA_FIM" ? (sg.pontosFim || []) : (sg.pontos || []);
-    for (const q of alvo) for (const p of P) if (p.rota === de.id && dist([p.lat, p.lon], q) < 130) p.dest = para.id;
-    ED.aviso = `Sugestão aberta para mexer: pessoas da ${de.linha} já movidas para a ${para.linha}. Ajuste à vontade.`;
+    return P.filter(p => p.rota === de.id && alvo.some(q => dist([p.lat, p.lon], q) < 130)).map(p => ({ p, de, para }));
   }
+  function aplicaSugestao(sg) {
+    const l = sugMov(sg); if (!l.length) return;
+    l.forEach(x => x.p.dest = x.para.id);
+    ED.aviso = `Sugestão aberta para mexer: pessoas da ${l[0].de.linha} já movidas para a ${l[0].para.linha}. Ajuste à vontade.`;
+  }
+  // tela cheia: mapa grande, ferramentas na lateral, cartões embaixo
+  function telaCheia() {
+    const sec = $("#oMapa").closest("section"); sec.classList.toggle("ed-full", ED.full && ED.ativo);
+    document.body.style.overflow = ED.full && ED.ativo ? "hidden" : ""; document.body.classList.toggle("ed-full-on", ED.full && ED.ativo);
+    if (oMap) setTimeout(() => oMap.invalidateSize(), 60);
+  }
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && ED.full && ED.ativo) { ED.full = false; telaCheia(); render(false); } });
   async function carregaTrilhas() {
     const [d0, d1] = embPeriodo();
     await Promise.all(R.map(async r => {
@@ -213,6 +229,13 @@
         html: `<div class="emb-pt" style="width:${tam}px;height:${tam}px;background:${d.cor};${longe ? "border:3px solid #e5484d;" : ""}${movido ? "outline:2px dashed #ff9f1a;outline-offset:1px;" : ""}">${p.pessoas}</div>` }) })
         .bindPopup(() => popupPonto(p)).addTo(g);
     }
+    if (ED.verSug) for (const sg of ED.sugs) for (const { p, para } of sugMov(sg)) {
+      if (p.dest === para.id) continue;
+      const a = aPe(para, [p.lat, p.lon]); if (!a.s) continue;
+      L.polyline([[p.lat, p.lon], [a.s.lat, a.s.lon]], { color: "#8e4ec6", weight: 3, dashArray: "2 6", lineCap: "round" })
+        .bindTooltip(`💡 Sugestão: ${p.pessoas} pessoa(s) da ${esc(p.dest === p.rota ? porId(p.rota).linha : porId(p.dest).linha)} → <b>${esc(para.linha)}</b> (${Math.round(a.d)} m a pé)`).addTo(g);
+      L.circleMarker([p.lat, p.lon], { radius: 18, color: "#8e4ec6", weight: 3, fill: false, interactive: false }).addTo(g);
+    }
     if (tmp.length) {
       L.polyline(tmp, { color: "#ff9f1a", weight: 5, dashArray: "8 6" }).addTo(g);
       tmp.forEach(q => L.circleMarker(q, { radius: 5, color: "#ff9f1a", fillColor: "#fff", fillOpacity: 1, weight: 3 }).addTo(g));
@@ -220,7 +243,8 @@
     painel(C);
     $("#oLeg").innerHTML = `<span><i style="background:#888;height:4px"></i>traçado (cor da rota; grosso = rota ativa)</span><span><i style="background:repeating-linear-gradient(90deg,#888 0 2px,transparent 2px 8px);height:4px"></i>rota REALIZADA (GPS do Monitor)</span>` +
       `<span><i style="background:repeating-linear-gradient(90deg,#9aa5b1 0 6px,transparent 6px 12px);height:4px"></i>traçado original (quando mexido)</span><span><i class="pt" style="background:#fff;border:3px solid #888"></i>parada</span>` +
-      `<span><i class="pt" style="background:#888;border:2px solid #fff"></i>embarque (nº = pessoas diferentes no período, cor = rota onde vai embarcar)</span><span><i class="pt" style="background:#888;outline:2px dashed #ff9f1a"></i>movido na simulação</span><span><i class="pt" style="background:#888;border:3px solid #e5484d"></i>mais de ${LIM} m a pé</span>`;
+      `<span><i class="pt" style="background:#888;border:2px solid #fff"></i>embarque (nº = pessoas diferentes no período, cor = rota onde vai embarcar)</span><span><i class="pt" style="background:#888;outline:2px dashed #ff9f1a"></i>movido na simulação</span><span><i class="pt" style="background:#888;border:3px solid #e5484d"></i>mais de ${LIM} m a pé</span>` +
+      (ED.verSug ? `<span><i style="background:repeating-linear-gradient(90deg,#8e4ec6 0 3px,transparent 3px 8px);height:4px"></i>💡 sugestão (ainda não aplicada)</span>` : "");
     if (ajusta) {
       const alvo = embFoco([...P.map(p => [p.lat, p.lon]), ...R.flatMap(r => r.paradas.map(s => [s.lat, s.lon]))]);
       oMap.stop(); if (alvo.length) oMap.fitBounds(L.latLngBounds(alvo).pad(.15), { maxZoom: 16, animate: false });
@@ -326,7 +350,14 @@
       : modo === "trecho" ? `<b>Mudar trecho da ${esc(r.linha)}:</b> 1) clique em cima do traçado onde o desvio começa · 2) clique nas ruas por onde deve passar · 3) clique de volta no traçado onde termina · 4) <b>Concluir trecho</b>. (${tmp.length} clique${tmp.length === 1 ? "" : "s"})`
       : modo === "parada" ? `<b>Nova parada na ${esc(r.linha)}:</b> clique no mapa onde fica o ponto. Para sair, clique em <b>Mover passageiros</b>.`
       : `<b>Mover passageiros:</b> clique num ponto (número = pessoas diferentes no período) e escolha a rota. Paradas da rota ativa: arraste para mudar, clique para remover.`;
+    const sgl = !ED.verSug ? "" : `<div class="ed-sgl"><b>💡 Sugestão automática</b> <span class="muted">(linhas roxas no mapa, só para ver)</span>` +
+      (ED.sugs.length ? ED.sugs.map((x, i) => `<div><span class="chip">${esc(TIPO_TXT[x.tipo] || x.tipo)}</span> ${x.resumo} <button type="button" class="btn" data-us="${i}">Usar esta</button></div>`).join("") +
+        (ED.sugs.length > 1 ? `<div><button type="button" class="btn" data-us="todas">Usar todas</button></div>` : "")
+        : `<div class="muted">Nenhuma sugestão para estas rotas neste sentido (nenhuma passa do ideal no caminho nem tem trecho sobrando).</div>`) + `</div>`;
     bar.innerHTML = `<div class="ed-bar">
+      <button type="button" class="btn${ED.full ? " on" : ""}" data-a="tela" title="Esc também sai">${ED.full ? "🗗 Sair da tela cheia" : "⛶ Tela cheia"}</button>
+      <button type="button" class="btn${ED.verSug ? " on" : ""}" data-a="sug">💡 Sugestão${ED.sugs.length ? " (" + ED.sugs.length + ")" : ""}</button>
+      <span class="ed-sep"></span>
       <span class="muted">Rota ativa:</span> ${R.map(x => `<button type="button" class="btn ed-r${x.id === ativa ? " on" : ""}" data-r="${esc(x.id)}" style="border-color:${x.cor}"><span style="color:${x.cor}">⬤</span> ${esc(x.linha)}</button>`).join("")}
       <span class="ed-sep"></span>
       <button type="button" class="btn${modo === "linha" ? " on" : ""}" data-m="linha">✋ Mexer na linha</button>
@@ -338,11 +369,17 @@
       <button type="button" class="btn" data-a="red">↺ Redefinir rota ativa</button>
       <button type="button" class="btn" data-a="orig">⟲ Tudo ao original</button>
       <button type="button" class="btn" data-a="copia">📋 Copiar resumo</button></div>
-      <div class="ed-ins">${ins}${ED.aviso ? `<br><span style="color:#ff9f1a">${esc(ED.aviso)}</span>` : ""}</div>`;
+      <div class="ed-ins">${ins}${ED.aviso ? `<br><span style="color:#ff9f1a">${esc(ED.aviso)}</span>` : ""}</div>${sgl}`;
+    bar.querySelectorAll("[data-us]").forEach(b => b.onclick = () => {
+      guarda(); const l = b.dataset.us === "todas" ? ED.sugs : [ED.sugs[+b.dataset.us]];
+      l.forEach(aplicaSugestao); if (l.length > 1) ED.aviso = `${l.length} sugestões aplicadas. ↶ Desfazer volta.`; salva(); render(false);
+    });
     bar.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { ativa = b.dataset.r; tmp = []; render(false); });
     bar.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { modo = b.dataset.m; tmp = []; ED.aviso = ""; render(false); });
     bar.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
       const a = b.dataset.a;
+      if (a === "tela") { ED.full = !ED.full; telaCheia(); return render(false); }
+      if (a === "sug") { ED.verSug = !ED.verSug; return render(false); }
       if (a === "conclui") return concluiTrecho();
       if (a === "cancela") { tmp = []; modo = "linha"; return render(false); }
       if (a === "red") return redefine(porId(ativa));
