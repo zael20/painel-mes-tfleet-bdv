@@ -1,8 +1,8 @@
 {
-  "versionCode": 29,
-  "versionName": "0.8.3",
+  "versionCode": 30,
+  "versionName": "0.8.4",
   "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/monitor-frota.apk",
-  "notes": "Mostra no Monitor quantos apps da pasta do GitHub estao instalados (ex.: Apps GitHub 4/4) e avisa o painel quando muda. Passa a rodar tambem no Android 7.",
+  "notes": "Botao 'Instalar apps que faltam' (tenta de novo na hora) e mostra o motivo quando um app da pasta do GitHub nao instala.",
   "apps": [
     {
       "pkg": "br.com.araujoabreu.poolmotorista",
