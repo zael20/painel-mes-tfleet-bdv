@@ -61,6 +61,7 @@ function monta() {
     <div class="cards">${D.rotas.map(r => `<div class="card" data-card="${esc(r.linha)}" style="border-top:4px solid ${r.cor};cursor:pointer" title="Clique para ver só esta rota"><div class="tt">${esc(r.linha)} · ${esc(r.sentido)}</div>
       <div>Traçado: ${f1(r.km[0])} km → <b>${f1(r.km[1])} km</b></div>
       <div>Tempo estimado: <b>${Math.abs(r.dMin) < 0.5 ? "sem mudança" : r.dMin < 0 ? Math.round(-r.dMin) + " min a menos" : Math.round(r.dMin) + " min a mais"}</b></div>
+      ${r.tempo ? `<div class="muted" style="font-size:13px">Total ~${r.tempo.tot[0]} → ~${r.tempo.tot[1]} min · ${r.tempo.pico ? "🚦 horário de pico" : "fora do pico"}${r.tempo.hora ? " (" + esc(r.tempo.hora) + ")" : ""}${r.tempo.sem ? ` · semáforos ${r.tempo.sem[0]} → ${r.tempo.sem[1]}` : ""}</div>` : ""}
       <div>Passageiros por viagem: ${f1(r.carga[0])} → <b>${f1(r.carga[1])}</b></div>
       <div>Vagas até ${D.cap}: ${r.vagas[0] ?? "–"} → <b>${r.vagas[1] ?? "–"}</b></div>
       <div>Paradas: ${r.antes.paradas.length} → <b>${r.depois.paradas.length}</b></div>

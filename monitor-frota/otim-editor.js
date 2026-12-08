@@ -15,7 +15,40 @@
   const f1 = n => (+n).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
   const sinal = (n, u) => (n > 0 ? "+" : n < 0 ? "−" : "±") + f1(Math.abs(n)) + (u ? " " + u : "");
   const porId = id => R.find(r => r.id === id);
-  const minutosDe = (r, kmv, nPar) => kmv / r.vel * 60 + nPar * PARADA_MIN;
+  // ---- tempo na cidade: percurso com trânsito + paradas + semáforos (pico 06–08 h e 17–18 h)
+  const TRANS = { pico: { fator: 1.35, parada: 0.8, sem: 0.9, vel: 18 }, normal: { fator: 1.1, parada: PARADA_MIN, sem: 0.4, vel: VEL_PAD } };
+  const hMin = h => { const m = /(\d{1,2}):(\d{2})/.exec(h || ""); return m ? +m[1] * 60 + +m[2] : null; };
+  const ehPico = m => m != null && (m >= 360 && m < 480 || m >= 1020 && m < 1080);
+  function horaRota(r) {
+    const t = r.trilhas && r.trilhas[r.tSel];
+    if (t && t.saida) { const d = new Date(t.saida); if (!isNaN(d)) return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Belem" }); }
+    const hs = r.orig.paradas.map(s => s.horario).filter(h => hMin(h) != null).sort();
+    return hs[0] || null;
+  }
+  function transito(r) {
+    const esc_ = ED.trans || "auto", h = horaRota(r);
+    const pico = esc_ === "pico" || esc_ === "auto" && ehPico(hMin(h));
+    return { pico, h, ...TRANS[pico ? "pico" : "normal"] };
+  }
+  // semáforos do OpenStreetMap (Paragominas), guardados 30 dias no navegador
+  let SEM = null, semErro = "";
+  async function carregaSemaforos() {
+    try { const c = JSON.parse(localStorage.getItem("otim_semaforos") || "null"); if (c && Date.now() - c.t < 30 * 864e5 && c.pts) { SEM = c.pts; return; } } catch (e) { /* refaz */ }
+    try {
+      const q = '[out:json][timeout:40];(node["highway"="traffic_signals"](-3.12,-47.50,-2.86,-47.22);node["crossing"="traffic_signals"](-3.12,-47.50,-2.86,-47.22););out;';
+      const rsp = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "data=" + encodeURIComponent(q) });
+      if (!rsp.ok) throw new Error("HTTP " + rsp.status);
+      const pts = [];
+      for (const e of (await rsp.json()).elements || []) { const p = [e.lat, e.lon]; if (!pts.some(x => dist(x, p) < 35)) pts.push(p); }   // mesmo cruzamento = 1 semáforo
+      SEM = pts; semErro = ""; localStorage.setItem("otim_semaforos", JSON.stringify({ t: Date.now(), pts }));
+    } catch (e) { SEM = null; semErro = "não carregou os semáforos do OpenStreetMap (" + e.message + ")"; }
+  }
+  const semNaRota = pts => !SEM || pts.length < 2 ? [] : SEM.filter(q => noTracado(pts, q).d <= 20);
+  function minutosDe(r, pts, nPar, T) {
+    const v = (r.velGps ? r.vel : T.vel), kmv = km(pts), nSem = semNaRota(pts).length;
+    const perc = kmv / v * 60 * T.fator, par = nPar * T.parada, sem = nSem * T.sem;
+    return { tot: perc + par + sem, perc, par, sem, nSem };
+  }
 
   // ---- ponto mais perto numa polilinha: {k (segmento), p, d}
   function noTracado(pts, q) {
@@ -125,6 +158,7 @@
     $("#oKpis").hidden = true; $("#oLista").hidden = true; $("#oSugBox").hidden = true;
     render(true);
     carregaTrilhas();
+    if (!SEM) carregaSemaforos().then(() => { if (ED.ativo) render(false); });
   };
   ED.sair = function () {
     ED.ativo = false; tmp = []; $("#oEdBt").classList.remove("on"); $("#oEdBt").textContent = "✏️ Modo edição";
@@ -171,13 +205,13 @@
     const out = {};
     for (const r of R) {
       const kmO = km(r.orig.pontos), kmN = km(r.pontos);
-      const minO = minutosDe(r, kmO, r.orig.paradas.length), minN = minutosDe(r, kmN, r.paradas.length);
+      const T = transito(r), mO = minutosDe(r, r.orig.pontos, r.orig.paradas.length, T), mN = minutosDe(r, r.pontos, r.paradas.length, T), minO = mO.tot, minN = mN.tot;
       const sai = P.filter(p => p.rota === r.id && p.dest !== r.id).reduce((s, p) => s + p.dia, 0);
       const entra = P.filter(p => p.dest === r.id && p.rota !== r.id).reduce((s, p) => s + p.dia, 0);
       const carga = r.carga == null ? null : r.carga + (entra - sai) / r.onibus;
       const longe = P.filter(p => p.dest === r.id).map(p => ({ p, a: aPe(r, [p.lat, p.lon]) })).filter(x => x.a.d > LIM);
       const t = r.trilhas && r.trilhas[r.tSel];
-      out[r.id] = { kmO, kmN, dMin: minN - minO, dKm: kmN - kmO, sai, entra, carga, vagas: carga == null ? null : Math.floor((+$("#fCap").value || 40) - carga),
+      out[r.id] = { kmO, kmN, dMin: minN - minO, T, mO, mN, dKm: kmN - kmO, sai, entra, carga, vagas: carga == null ? null : Math.floor((+$("#fCap").value || 40) - carga),
         vagasO: r.carga == null ? null : Math.floor((+$("#fCap").value || 40) - r.carga), longe, longeDia: longe.reduce((s, x) => s + x.p.dia, 0),
         tri: t ? { min: t.minutos, km: km(t.pontos), dia: t.data_local, frota: t.frota, desvio: desvio(r, t), n: t.n } : null };
     }
@@ -229,6 +263,8 @@
         html: `<div class="emb-pt" style="width:${tam}px;height:${tam}px;background:${d.cor};${longe ? "border:3px solid #e5484d;" : ""}${movido ? "outline:2px dashed #ff9f1a;outline-offset:1px;" : ""}">${p.pessoas}</div>` }) })
         .bindPopup(() => popupPonto(p)).addTo(g);
     }
+    if (SEM) for (const q of SEM) if (R.some(r => noTracado(r.pontos, q).d <= 20 || noTracado(r.orig.pontos, q).d <= 20))
+      L.marker(q, { interactive: true, icon: L.divIcon({ className: "", iconSize: [16, 16], iconAnchor: [8, 8], html: '<div style="font-size:13px;line-height:16px;text-align:center;filter:drop-shadow(0 0 1px #000)">🚦</div>' }) }).bindTooltip("Semáforo (OpenStreetMap)").addTo(g);
     if (ED.verSug) for (const sg of ED.sugs) for (const { p, para } of sugMov(sg)) {
       if (p.dest === para.id) continue;
       const a = aPe(para, [p.lat, p.lon]); if (!a.s) continue;
@@ -369,7 +405,9 @@
       <button type="button" class="btn" data-a="red">↺ Redefinir rota ativa</button>
       <button type="button" class="btn" data-a="orig">⟲ Tudo ao original</button>
       <button type="button" class="btn" data-a="copia">📋 Copiar resumo</button></div>
+      <label style="font-size:13px;display:block;margin-top:6px">Trânsito <select id="edTrans"><option value="auto"${(ED.trans || "auto") === "auto" ? " selected" : ""}>pelo horário da rota</option><option value="pico"${ED.trans === "pico" ? " selected" : ""}>horário de pico</option><option value="normal"${ED.trans === "normal" ? " selected" : ""}>fora do pico</option></select></label>
       <div class="ed-ins">${ins}${ED.aviso ? `<br><span style="color:#ff9f1a">${esc(ED.aviso)}</span>` : ""}</div>${sgl}`;
+    bar.querySelector("#edTrans").onchange = e => { ED.trans = e.target.value; render(false); };
     bar.querySelectorAll("[data-us]").forEach(b => b.onclick = () => {
       guarda(); const l = b.dataset.us === "todas" ? ED.sugs : [ED.sugs[+b.dataset.us]];
       l.forEach(aplicaSugestao); if (l.length > 1) ED.aviso = `${l.length} sugestões aplicadas. ↶ Desfazer volta.`; salva(); render(false);
@@ -394,7 +432,8 @@
       return `<div class="ed-card${x.id === ativa ? " on" : ""}" data-r="${esc(x.id)}" style="border-top:4px solid ${x.cor}">
         <div class="tt">${esc(x.linha)} · ${x.sentido} <button type="button" class="btn" data-red="${esc(x.id)}" style="float:right;padding:1px 8px;font-size:12px">↺ Redefinir</button></div>
         ${linha("Traçado:", `${f1(c.kmO)} km → <b>${f1(c.kmN)} km</b> (${sinal(c.dKm, "km")}) · ${x.paradas.length} parada(s)`)}
-        ${linha("Tempo estimado:", `<b style="color:${c.dMin < -0.4 ? "var(--good)" : c.dMin > 0.4 ? "var(--crit)" : "inherit"}">${Math.abs(c.dMin) < 0.5 ? "sem mudança" : (c.dMin < 0 ? Math.round(-c.dMin) + " min a menos" : Math.round(c.dMin) + " min a mais")}</b> <span class="muted">(${f1(x.vel)} km/h ${x.velGps ? "do GPS do Monitor" : "padrão"} + ${PARADA_MIN} min/parada)</span>`)}
+        ${linha("Tempo estimado:", `<b style="color:${c.dMin < -0.4 ? "var(--good)" : c.dMin > 0.4 ? "var(--crit)" : "inherit"}">${Math.abs(c.dMin) < 0.5 ? "sem mudança" : (c.dMin < 0 ? Math.round(-c.dMin) + " min a menos" : Math.round(c.dMin) + " min a mais")}</b> <span class="chip" style="${c.T.pico ? "background:#fde2e1;color:#b42318" : ""}">${c.T.pico ? "🚦 pico" : "fora do pico"}${c.T.h ? " · " + esc(c.T.h) : ""}</span>
+          <div class="muted" style="font-size:12px">${detTempo(c, x)}</div>`)}
         ${linha("Passageiros por viagem:", c.carga == null ? "sem viagem no período" : `${f1(x.carga)} → <b>${f1(c.carga)}</b>${c.sai ? ` · saem ~${f1(c.sai)}/dia` : ""}${c.entra ? ` · entram ~${f1(c.entra)}/dia` : ""}`)}
         ${linha(`Vagas até ${cap}:`, c.vagas == null ? "–" : `${c.vagasO} → <b style="color:${c.vagas < 0 ? "var(--crit)" : "var(--good)"}">${c.vagas}</b>${x.onibus > 1 ? ` <span class="muted">(${x.onibus} ônibus/dia)</span>` : ""}`)}
         ${(() => { const m = mudParadas(x); return m.mov.length || m.novas.length || m.rem.length ? linha("Paradas mudadas:", `<b>${[m.mov.length ? m.mov.length + " mudou(aram) de lugar" : "", m.novas.length ? m.novas.length + " nova(s)" : "", m.rem.length ? m.rem.length + " removida(s)" : ""].filter(Boolean).join(" · ")}</b>`) : ""; })()}
@@ -405,7 +444,7 @@
           : `<span class="muted">Rota realizada (pontilhada):</span> <select data-t="${esc(x.id)}">${x.trilhas.map((t, i) => `<option value="${i}"${i === x.tSel ? " selected" : ""}>${dBR(t.data_local)} · carro ${esc(t.frota)} · ${t.minutos} min${t.n < 60 ? " (GPS fraco)" : ""}</option>`).join("")}</select>` +
             (tri ? `<br>${f1(tri.km)} km de GPS${tri.desvio != null ? ` · <b style="color:${tri.desvio > 15 ? "var(--crit)" : "inherit"}">${tri.desvio}% do caminho fora do traçado</b>` : ""}` : "")}</div>
       </div>`;
-    }).join("") + `</div><p class="note">Simulação: não muda nada na TFleet nem no banco, fica salva só neste navegador. Tempo = diferença de km ÷ velocidade na cidade (mediana do GPS do Monitor) + ${PARADA_MIN} min por parada a mais/menos. Passageiros por viagem = média do período ± pessoas/dia dos pontos movidos ÷ ônibus por dia. A pé = até a parada mais perto da rota (limite ${LIM} m).</p>
+    }).join("") + `</div><p class="note">Simulação: não muda nada na TFleet nem no banco, fica salva só neste navegador. Tempo = km ÷ velocidade (mediana do GPS do Monitor em movimento, ou ${VEL_PAD} km/h; ${TRANS.pico.vel} km/h no pico) + trânsito (+${Math.round((TRANS.normal.fator - 1) * 100)}% normal, +${Math.round((TRANS.pico.fator - 1) * 100)}% no pico 06–08 h e 17–18 h) + semáforos no caminho (~${Math.round(TRANS.normal.sem * 60)} s cada, ~${Math.round(TRANS.pico.sem * 60)} s no pico; mapa do OpenStreetMap${SEM ? ", " + SEM.length + " semáforos na cidade" : semErro ? ": " + esc(semErro) : ""}) + paradas (${Math.round(TRANS.normal.parada * 60)} s, ${Math.round(TRANS.pico.parada * 60)} s no pico). São estimativas: confira com uma viagem real. Passageiros por viagem = média do período ± pessoas/dia dos pontos movidos ÷ ônibus por dia. A pé = até a parada mais perto da rota (limite ${LIM} m).</p>
       <div class="ed-mail"><button type="button" class="btn" id="edMail" style="font-size:15px;padding:10px 18px">✉️ Enviar mudanças por e-mail</button>
       <span class="muted">Abre o seu e-mail com o resumo (antes → depois, paradas que mudaram) e um link do mapa com antes e depois.</span><div id="edMailOut"></div></div>`;
     $("#oEd").querySelectorAll(".ed-card").forEach(c => c.onclick = e => { if (e.target.closest("select")) return; ativa = c.dataset.r; render(false); });
@@ -413,13 +452,21 @@
     $("#oEd").querySelectorAll("[data-red]").forEach(b => b.onclick = e => { e.stopPropagation(); redefine(porId(b.dataset.red)); });
     $("#oEd").querySelectorAll("select[data-t]").forEach(s => s.onchange = () => { porId(s.dataset.t).tSel = +s.value; render(false); });
   }
+  function detTempo(c, x) {
+    const d = (a, b) => b - a, pz = (n, u) => (n > 0 ? "+" : n < 0 ? "−" : "±") + (u === "min" ? Math.round(Math.abs(n)) : f1(Math.abs(n))) + " " + u;
+    const v = x.velGps ? `${f1(x.vel)} km/h do GPS do Monitor` : `${c.T.vel} km/h padrão`;
+    return `Total ~${Math.round(c.mO.tot)} → ~${Math.round(c.mN.tot)} min · percurso ${pz(d(c.mO.perc, c.mN.perc), "min")} (${v}, +${Math.round((c.T.fator - 1) * 100)}% trânsito${c.T.pico ? " de pico" : ""})` +
+      ` · semáforos ${SEM ? `${c.mO.nSem} → ${c.mN.nSem} (${pz(d(c.mO.sem, c.mN.sem), "min")}, ~${Math.round(c.T.sem * 60)} s cada)` : "–"}` +
+      ` · paradas ${pz(d(c.mO.par, c.mN.par), "min")} (${Math.round(c.T.parada * 60)} s cada)`;
+  }
   function resumoTxt(C) {
     const cap = +$("#fCap").value || 40, [d0, d1] = embPeriodo();
     const L = [`Simulação de rotas (${R[0].sentido}) · embarques de ${dBR(d0)} a ${dBR(d1)}`];
     for (const r of R) {
       const c = C[r.id];
       L.push(`\n${r.linha}:`);
-      if (Math.abs(c.dKm) > 0.05) L.push(`- traçado ${f1(c.kmO)} km → ${f1(c.kmN)} km (${sinal(c.dKm, "km")}), ~${Math.round(Math.abs(c.dMin))} min ${c.dMin < 0 ? "a menos" : "a mais"}`);
+      if (Math.abs(c.dKm) > 0.05) L.push(`- traçado ${f1(c.kmO)} km → ${f1(c.kmN)} km (${sinal(c.dKm, "km")}), ~${Math.round(Math.abs(c.dMin))} min ${c.dMin < 0 ? "a menos" : "a mais"}${c.T.pico ? " no horário de pico" : ""}${c.T.h ? " (saída ~" + c.T.h + ")" : ""}`);
+      if (Math.abs(c.dMin) >= 0.5 || c.mO.nSem !== c.mN.nSem) L.push(`- tempo total ~${Math.round(c.mO.tot)} → ~${Math.round(c.mN.tot)} min${SEM ? ` · semáforos ${c.mO.nSem} → ${c.mN.nSem}` : ""}`);
       const mp = mudParadas(r), gm = q => `https://www.google.com/maps?q=${(+q[0]).toFixed(5)},${(+q[1]).toFixed(5)}`;
       if (mp.mov.length || mp.novas.length || mp.rem.length) L.push(`- paradas: ${r.orig.paradas.length} → ${r.paradas.length}`);
       for (const { s, m } of mp.mov) L.push(`  • MUDA DE LUGAR (${Math.round(m)} m): ${s.endereco || "parada"}${s.horario ? " (" + s.horario + ")" : ""}\n    antes: ${gm(s.o)}\n    depois: ${gm([s.lat, s.lon])}`);
@@ -444,7 +491,7 @@
     const dados = { versao: 1, periodo: embPeriodo(), sentido: R[0].sentido, cap: +$("#fCap").value || 40, texto,
       rotas: R.map(r => { const c = C[r.id]; return { linha: r.linha, sentido: r.sentido, cor: r.cor,
         antes: { pontos: r.orig.pontos.map(r5), paradas: r.orig.paradas.map(par) }, depois: { pontos: r.pontos.map(r5), paradas: r.paradas.map(par) },
-        km: [c.kmO, c.kmN], dMin: c.dMin, carga: [r.carga, c.carga], vagas: [c.vagasO, c.vagas], longeDia: c.longeDia }; }),
+        km: [c.kmO, c.kmN], dMin: c.dMin, tempo: { pico: c.T.pico, hora: c.T.h, tot: [Math.round(c.mO.tot), Math.round(c.mN.tot)], sem: SEM ? [c.mO.nSem, c.mN.nSem] : null }, carga: [r.carga, c.carga], vagas: [c.vagasO, c.vagas], longeDia: c.longeDia }; }),
       movidos: P.filter(p => p.dest !== p.rota).map(p => { const d = porId(p.dest), a = aPe(d, [p.lat, p.lon]);
         return { lat: p.lat, lon: p.lon, pessoas: p.pessoas, dia: Math.round(p.dia * 10) / 10, de: porId(p.rota).linha, para: d.linha, cor: d.cor, ape: Math.round(a.d), parada: a.s ? r5([a.s.lat, a.s.lon]) : null }; }) };
     const titulo = "Proposta de mudança de rota: " + R.map(r => r.linha).join(", ");
