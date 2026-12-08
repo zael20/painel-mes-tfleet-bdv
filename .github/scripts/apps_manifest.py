@@ -1,4 +1,4 @@
-"""Le os APKs de monitor-frota/app/apps/ e atualiza a lista "apps" do latest.json.
+"""Le os APKs (e os da subpasta opcional/) de monitor-frota/app/apps/ e atualiza a lista "apps" do latest.json.
 Os celulares com Monitor (Device Owner) instalam/atualizam esses apps sozinhos."""
 import json, os, re, subprocess, urllib.parse
 
@@ -7,7 +7,11 @@ BASE = "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/" + 
 MANIFESTS = ["monitor-frota/app/latest.json", "docs/app/latest.json"]
 
 apps = {}
-for f in sorted(os.listdir(APPS_DIR)):
+files = [(f, False) for f in sorted(os.listdir(APPS_DIR))]
+OPT = os.path.join(APPS_DIR, "opcional")
+if os.path.isdir(OPT):
+    files += [("opcional/" + f, True) for f in sorted(os.listdir(OPT))]
+for f, optional in files:
     if not f.lower().endswith(".apk"):
         continue
     out = subprocess.run(["aapt", "dump", "badging", os.path.join(APPS_DIR, f)],
@@ -23,6 +27,8 @@ for f in sorted(os.listdir(APPS_DIR)):
     label = re.search(r"application-label:'([^']*)'", out)
     entry = {"pkg": pkg, "name": label.group(1) if label else f, "versionCode": vc,
              "versionName": vn, "url": BASE + urllib.parse.quote(f)}
+    if optional:
+        entry["optional"] = True   # so instala onde o app NAO existe; onde ja tem, deixa como esta
     if pkg not in apps or vc > apps[pkg]["versionCode"]:
         apps[pkg] = entry
     print("OK", pkg, vn, vc, f)
