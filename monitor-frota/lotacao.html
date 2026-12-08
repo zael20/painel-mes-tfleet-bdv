@@ -115,6 +115,8 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
 .ed-sgl { margin-top: 8px; padding: 8px; border: 1px dashed #8e4ec6; border-radius: 6px; font-size: 13px; } .ed-sgl > div { margin: 5px 0; } .ed-sgl .btn { padding: 2px 8px; font-size: 12px; }
 section.ed-full { position: fixed; inset: 0; z-index: 1500; margin: 0; max-width: none; width: auto; border-radius: 0; background: var(--bg); padding: 8px; overflow: hidden;
   display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr) auto auto auto; grid-template-areas: "m b" "l b" "e b" "x b"; gap: 4px 10px; }
+.area-box { margin-top: 8px; border: 2px solid #e0b000; border-radius: 8px; padding: 10px; background: var(--panel); }
+.area-box table { border-collapse: collapse; font-size: 13px; margin: 6px 0; } .area-box td, .area-box th { padding: 3px 12px 3px 0; text-align: left; } .area-box .btn { padding: 3px 10px; font-size: 13px; }
 section.ed-full > :not(#oEdBar):not(#oMapa):not(#oLeg):not(#oEd):not(#oEmbLista) { display: none !important; }
 body.ed-full-on #tf-voltar-central { display: none !important; }
 section.ed-full #oEdBar { grid-area: b; overflow: auto; margin: 0; } section.ed-full #oMapa { grid-area: m; height: auto; min-height: 0; margin: 0; }
@@ -230,6 +232,8 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
       <label>De<input id="oDe" type="date"></label>
       <label>Até<input id="oAte" type="date"></label>
       <label>Passageiros<select id="oSit"><option value="">Todos</option><option value="rota">Só da rota (cadastrados nela)</option><option value="fora">Só fora de rota</option><option value="nao_cad">Só não cadastrados</option></select></label>
+      <button type="button" class="btn" id="oArea" title="Marque os cantos de uma área no mapa e veja quem embarca dentro dela">▭ Escolher área no mapa</button>
+      <button type="button" class="btn" id="oAreaX" hidden>✖ Cancelar</button>
       <button type="button" class="btn" id="oNomesRota" hidden>👥 Nomes de toda a rota</button>
       <span class="muted" id="oEmbInfo"></span>
     </div>
@@ -240,6 +244,7 @@ tbody[data-n] + tbody[data-n] .emp-h td { border-top: 2px solid var(--line); }
     <div id="oMapa" class="mapa grande"></div>
     <div class="leg" id="oLeg"></div>
     <div id="oEd"></div>
+    <div id="oAreaRes"></div>
     <div id="oEmbLista"></div>
     <div id="oLista" style="margin-top:10px"><div class="msg">Carregando…</div></div>
     <p class="note">Traçado e paradas: mapa de roteirização da TFleet, atualizado todo dia pelo fluxo "Coletar traçado das rotas" (rota nova no mapa entra sozinha). Pontos: onde o pessoal embarcou de verdade (ida) ou desceu (volta) no período, agrupados a cada ~100 m. Vaga = ideal (40) menos a média por viagem da rota; até 45 lugares aparece entre parênteses. Só sugere rota do mesmo grupo (ADM com ADM, CT com CT, turno com o mesmo turno). São sugestões para conferir com a operação antes de mudar.</p>
@@ -718,13 +723,15 @@ function embDesenha(g) {
   const ver = ["rota", "fora", "nao_cad"];
   const porRota = ROT_SEL.size > 1, corR = {};   // várias rotas: cor = rota (para cruzar), situação no clique
   if (porRota) [...ROT_SEL].forEach((k, i) => corR[k] = CORES[i % CORES.length]);
+  if (embArea) L.polygon(embArea, { color: "#e0b000", weight: 3, fillColor: "#ffd400", fillOpacity: .1, dashArray: "8 5", interactive: false }).addTo(g);
   for (const p of embPts) {
+    const fora = embArea && !noPoligono([p.lat, p.lon], embArea);
     const dom = ver.reduce((a, b) => (p.por[b] || 0) > (p.por[a] || 0) ? b : a, "rota"), d = Math.round(Math.min(20 + Math.sqrt(p.pessoas) * 6, 44));
     const mix = ver.filter(k => p.por[k]).length > 1;
     const bg = porRota ? (corR[Otim.solta(p.linha)] || "#9aa5b1") : mix ? `conic-gradient(${(() => { let a = 0; return ver.filter(k => p.por[k]).map(k => { const b = a + p.por[k] / p.pessoas * 360, t = `${SIT_COR[k]} ${a}deg ${b}deg`; a = b; return t; }).join(","); })()})` : SIT_COR[dom];
     const vol = p.sentido === "VOLTA" ? "descem" : "embarcam";
     L.marker([p.lat, p.lon], { riseOnHover: true, icon: L.divIcon({ className: "", iconSize: [d, d], iconAnchor: [d / 2, d / 2],
-      html: `<div class="emb-pt" style="width:${d}px;height:${d}px;background:${bg}">${p.pessoas}</div>` }) })
+      html: `<div class="emb-pt" style="width:${d}px;height:${d}px;background:${bg}${fora ? ";opacity:.3" : ""}">${p.pessoas}</div>` }) })
       .bindTooltip(`<b>${esc(p.linha)}</b> · ${p.sentido}<br>${p.pessoas} pessoa(s) ${vol} aqui · ${p.vezes} vez(es)`)
       .bindPopup(() => {
         const div = document.createElement("div");
@@ -743,7 +750,120 @@ function embDesenha(g) {
     : `${embPerTxt()}: <b>${embPts.length}</b> ponto(s) · ${ver.filter(k => tot[k]).map(k => `<span style="color:${SIT_COR[k]}">●</span> ${tot[k]} ${SIT_TXT[k]}`).join(" · ") || "nenhum embarque com GPS nesse filtro"}`;
   $("#oNomesRota").hidden = !ROT_SEL.size;
   $("#oNomesRota").textContent = ROT_SEL.size > 1 ? "👥 Nomes das rotas escolhidas" : "👥 Nomes de toda a rota";
+  areaResumo();
   if (porRota) $("#oEmbInfo").innerHTML += "<br>" + [...ROT_SEL].map(k => `<span style="color:${corR[k]}">⬤</span> ${esc(rotaNome(k))}`).join(" · ") + ' <span class="muted">(cor = rota; clique no ponto para ver da rota / fora / não cadastrado)</span>';
+}
+// ---- área no mapa: marcar cantos -> quem embarca dentro dela (período + rotas do filtro)
+let embArea = null, areaDes = null, areaTmp = null;
+function noPoligono(pt, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [yi, xi] = poly[i], [yj, xj] = poly[j];
+    if ((yi > pt[0]) !== (yj > pt[0]) && pt[1] < (xj - xi) * (pt[0] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function areaBotoes() {
+  $("#oArea").textContent = areaDes ? `✔ Concluir área (${areaDes.length} canto${areaDes.length === 1 ? "" : "s"})` : embArea ? "✖ Limpar área" : "▭ Escolher área no mapa";
+  $("#oArea").classList.toggle("on", !!(areaDes || embArea)); $("#oAreaX").hidden = !areaDes;
+}
+function areaTemp() {
+  if (areaTmp) oMap.removeLayer(areaTmp);
+  areaTmp = L.featureGroup().addTo(oMap);
+  if (areaDes.length > 1) L.polygon(areaDes, { color: "#e0b000", weight: 3, fillOpacity: .08, dashArray: "6 5", interactive: false }).addTo(areaTmp);
+  areaDes.forEach(q => L.circleMarker(q, { radius: 5, color: "#e0b000", fillColor: "#fff", fillOpacity: 1, weight: 3, interactive: false }).addTo(areaTmp));
+}
+function areaClique(ev) { areaDes.push([ev.latlng.lat, ev.latlng.lng]); areaTemp(); areaBotoes(); }
+function areaFim(ok) {
+  oMap.off("click", areaClique); oMap.off("dblclick", areaDbl); oMap.doubleClickZoom.enable(); oMap.getContainer().style.cursor = "";
+  if (areaTmp) { oMap.removeLayer(areaTmp); areaTmp = null; }
+  if (ok && areaDes && areaDes.length >= 3) embArea = areaDes;
+  areaDes = null; areaBotoes(); if (!ok) $("#oAreaRes").innerHTML = ""; otimRender();
+}
+function areaDbl(ev) { L.DomEvent.stop(ev); areaFim(true); }
+$("#oArea").addEventListener("click", async () => {
+  if (window.OtimEd && OtimEd.ativo) { alert("Saia do modo edição para escolher uma área."); return; }
+  if (areaDes) { if (areaDes.length < 3) { alert("Marque pelo menos 3 cantos da área no mapa."); return; } return areaFim(true); }
+  if (embArea) { embArea = null; $("#oAreaRes").innerHTML = ""; $("#oEmbLista").innerHTML = ""; areaBotoes(); return otimRender(); }
+  if (!oMap) return;
+  areaDes = []; areaBotoes();
+  oMap.on("click", areaClique); oMap.on("dblclick", areaDbl); oMap.doubleClickZoom.disable(); oMap.getContainer().style.cursor = "crosshair";
+  $("#oAreaRes").innerHTML = `<div class="area-box">▭ <b>Clique no mapa nos cantos da área</b> (3 ou mais). Depois clique em <b>✔ Concluir área</b> ou dê dois cliques no último canto.</div>`;
+  $("#oMapa").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+$("#oAreaX").addEventListener("click", () => areaFim(false));
+function areaResumo() {
+  const box = $("#oAreaRes");
+  if (areaDes) return;
+  if (!embArea) { box.innerHTML = ""; return; }
+  const pts = embPts.filter(p => noPoligono([p.lat, p.lon], embArea)), R = new Map();
+  for (const p of pts) {
+    const k = p.linha + "|" + p.sentido; let a = R.get(k);
+    if (!a) R.set(k, a = { linha: p.linha, sentido: p.sentido, pessoas: 0, vezes: 0, dias: 0, pontos: 0, hmin: p.hmin, hmax: p.hmax, por: {} });
+    a.pessoas += p.pessoas; a.vezes += p.vezes; a.dias = Math.max(a.dias, p.dias); a.pontos++;
+    if (p.hmin < a.hmin) a.hmin = p.hmin; if (p.hmax > a.hmax) a.hmax = p.hmax;
+    for (const k2 in p.por) a.por[k2] = (a.por[k2] || 0) + p.por[k2];
+  }
+  const l = [...R.values()].sort((a, b) => b.vezes - a.vezes), tv = l.reduce((s, a) => s + a.vezes, 0);
+  box.innerHTML = `<div class="area-box"><b>▭ Área escolhida</b> · ${embPerTxt()}${ROT_SEL.size ? " · " + ROT_SEL.size + " rota(s) do filtro" : " · todas as rotas"} · <b>${tv}</b> ${$("#oSent").value === "VOLTA" ? "desembarque(s)" : "embarque(s)"} em ${pts.length} ponto(s)
+    ${l.length ? `<table><tr><th>Rota</th><th>Sentido</th><th>Pessoas*</th><th>Embarques</th><th>Por dia</th><th>Horário</th><th>Da rota / fora / não cad.</th></tr>` +
+      l.map(a => `<tr><td>${esc(a.linha)}</td><td>${a.sentido}</td><td><b>${a.pessoas}</b></td><td>${a.vezes}</td><td>${(a.vezes / Math.max(a.dias, 1)).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</td><td>${esc(a.hmin || "–")}–${esc(a.hmax || "–")}</td>
+        <td><span style="color:${SIT_COR.rota}">●</span> ${a.por.rota || 0} · <span style="color:${SIT_COR.fora}">●</span> ${a.por.fora || 0} · <span style="color:${SIT_COR.nao_cad}">●</span> ${a.por.nao_cad || 0}</td></tr>`).join("") + `</table>
+      <span class="muted" style="font-size:12px">* pessoas diferentes por ponto, somadas (quem embarca em 2 pontos da área conta 2 vezes; a lista de nomes conta 1).</span><br>
+      <button type="button" class="btn" id="oAreaNomes" style="margin-top:6px">👥 Nomes de quem embarca na área</button> <button type="button" class="btn" id="oAreaZoom" style="margin-top:6px">🔍 Ver a área</button>`
+      : `<p class="muted" style="margin:6px 0 0">Ninguém embarcou dentro da área nesse período e filtro.</p>`}</div>`;
+  const z = box.querySelector("#oAreaZoom"); if (z) z.onclick = () => { oMap.fitBounds(L.latLngBounds(embArea).pad(.2)); $("#oMapa").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  const n = box.querySelector("#oAreaNomes"); if (n) n.onclick = () => areaNomes(l);
+}
+let areaRows = [], areaVis = "pessoa";
+async function areaNomes(l) {
+  if (!senhaGest()) return;
+  $("#oEmbLista").innerHTML = '<p class="muted">Carregando nomes…</p>';
+  try {
+    const [de, ate] = embPeriodo(), la = embArea.map(q => q[0]), lo = embArea.map(q => q[1]);
+    const rows = await api("rpc/otim_area_embarques", { senha: gSenha, p_de: de, p_ate: ate, p_lat1: Math.min(...la), p_lon1: Math.min(...lo), p_lat2: Math.max(...la), p_lon2: Math.max(...lo),
+      p_sentido: $("#oSent").value || null, p_linhas: [...new Set(l.map(a => a.linha))] });
+    const sit = $("#oSit").value;
+    areaRows = rows.filter(x => x.lat != null && noPoligono([+x.lat, +x.lon], embArea) && (!sit || x.situacao === sit));
+    areaTabela();
+  } catch (err) { if (/senha/i.test(err.message)) gSenha = ""; $("#oEmbLista").innerHTML = `<p style="color:var(--crit)">${/senha/i.test(err.message) ? "Senha de gestores incorreta." : /otim_area_embarques|function|404/i.test(err.message) ? "Falta rodar o lotacao-v18-otim-area.sql no Supabase." : "Erro: " + esc(err.message)}</p>`; }
+}
+function areaPessoas() {
+  const P = new Map();
+  for (const x of areaRows) {
+    const k = (x.matricula || "N:" + x.nome) + "|" + x.linha + "|" + x.sentido; let a = P.get(k);
+    if (!a) P.set(k, a = { ...x, n: 0, datas: new Set(), horas: [] });
+    a.n++; a.datas.add(x.data); a.horas.push(x.hora);
+  }
+  return [...P.values()].map(a => { a.horas.sort(); return a; }).sort((a, b) => b.n - a.n || String(a.nome).localeCompare(b.nome));
+}
+const itin = x => /ITINER/i.test(x.tipopassageiro || "") ? ' <span class="chip">ITINERANTE</span>' : "";
+const dCurta = d => { const [y, m, dd] = String(d).split("-"); return dd + "/" + m; };
+function areaTabela() {
+  const pes = areaPessoas(), rotas = new Set(areaRows.map(x => x.linha)).size > 1;
+  const cab = `<p style="margin:0 0 6px"><b>Quem ${$("#oSent").value === "VOLTA" ? "desce" : "embarca"} na área</b> · ${embPerTxt()} · <b>${pes.length}</b> pessoa(s) · ${areaRows.length} embarque(s)
+    <button type="button" class="btn${areaVis === "pessoa" ? " on" : ""}" data-av="pessoa" style="padding:2px 10px;margin-left:8px">Por pessoa</button><button type="button" class="btn${areaVis === "cada" ? " on" : ""}" data-av="cada" style="padding:2px 10px">Cada embarque</button>
+    <button type="button" class="btn" id="aXls" style="padding:2px 10px">📥 Excel</button><button type="button" class="btn" style="padding:2px 10px" onclick="this.closest('.emb-box').remove()">fechar</button>${areaRows.length >= 5000 ? ' <b style="color:var(--crit)">limite de 5000 embarques: diminua o período</b>' : ""}</p>`;
+  const tab = !areaRows.length ? '<p class="muted">Ninguém nesse filtro.</p>'
+    : areaVis === "pessoa" ? `<div class="gl-wrap"><table class="gl"><tr><th>Nome</th><th>Matrícula</th><th>Empresa</th>${rotas ? "<th>Rota</th>" : ""}<th>Situação</th><th>Embarques</th><th>Datas</th><th>Horários</th></tr>` +
+        pes.map(a => `<tr><td data-l="Nome">${esc(a.nome || "–")}${itin(a)}</td><td data-l="Matrícula">${esc(a.matricula || "–")}</td><td data-l="Empresa">${esc(a.empresa || "–")}</td>${rotas ? `<td data-l="Rota">${esc(a.linha)} · ${a.sentido}</td>` : ""}
+          <td data-l="Situação">${sitTxt(a)}</td><td data-l="Embarques"><b>${a.n}</b></td><td data-l="Datas">${[...a.datas].sort().map(dCurta).join(", ")}</td>
+          <td data-l="Horários">${esc(a.horas[0] || "–")}${a.horas.length > 1 ? "–" + esc(a.horas[a.horas.length - 1]) + ` <span class="muted">(mais comum ${esc(a.horas[Math.floor(a.horas.length / 2)])})</span>` : ""}</td></tr>`).join("") + "</table></div>"
+    : `<div class="gl-wrap"><table class="gl"><tr><th>Data</th><th>Hora</th><th>Nome</th><th>Matrícula</th><th>Empresa</th>${rotas ? "<th>Rota</th>" : ""}<th>Situação</th><th></th></tr>` +
+        areaRows.map(x => `<tr><td data-l="Data">${dBR(x.data)}</td><td data-l="Hora"><b>${esc(x.hora || "–")}</b></td><td data-l="Nome">${esc(x.nome || "–")}${itin(x)}</td><td data-l="Matrícula">${esc(x.matricula || "–")}</td>
+          <td data-l="Empresa">${esc(x.empresa || "–")}</td>${rotas ? `<td data-l="Rota">${esc(x.linha)} · ${x.sentido}</td>` : ""}<td data-l="Situação">${sitTxt(x)}</td><td><a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank" rel="noopener">mapa</a></td></tr>`).join("") + "</table></div>";
+  $("#oEmbLista").innerHTML = `<div class="emb-box">${cab}${tab}</div>`;
+  $("#oEmbLista").querySelectorAll("[data-av]").forEach(b => b.onclick = () => { areaVis = b.dataset.av; areaTabela(); });
+  $("#aXls").onclick = async () => {
+    try {
+      const X = await carregaXlsx(), wb = X.utils.book_new(), st = x => x.situacao === "fora" ? "Fora de rota" : x.situacao === "nao_cad" ? "Não cadastrado" : "Da rota";
+      X.utils.book_append_sheet(wb, X.utils.json_to_sheet(pes.map(a => ({ Nome: a.nome, Matrícula: a.matricula, Empresa: a.empresa, Tipo: a.tipopassageiro, Rota: a.linha, Sentido: a.sentido, Situação: st(a), "Linha de cadastro": a.linha_cadastro,
+        Embarques: a.n, Datas: [...a.datas].sort().map(dBR).join(", "), "Primeiro horário": a.horas[0], "Último horário": a.horas[a.horas.length - 1] }))), "Por pessoa");
+      X.utils.book_append_sheet(wb, X.utils.json_to_sheet(areaRows.map(x => ({ Data: dBR(x.data), Hora: x.hora, Nome: x.nome, Matrícula: x.matricula, Empresa: x.empresa, Tipo: x.tipopassageiro, Rota: x.linha, Sentido: x.sentido, Situação: st(x), Latitude: x.lat, Longitude: x.lon }))), "Cada embarque");
+      X.writeFile(wb, `embarques-area-${embPeriodo().join("_")}.xlsx`);
+    } catch (e) { alert(e.message); }
+  };
+  $("#oEmbLista").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 function senhaGest() {
   if (!gSenha) gSenha = $("#gSenha").value || prompt("Senha de gestores para ver os nomes:") || "";
@@ -758,12 +878,13 @@ function sitTxt(x) {
   return x.situacao === "fora" ? `<span style="color:${SIT_COR.fora}">● Fora de rota</span>${x.linha_cadastro ? "<br><small class=muted>cadastrado: " + esc(x.linha_cadastro) + "</small>" : ""}`
     : x.situacao === "nao_cad" ? `<span style="color:${SIT_COR.nao_cad}">● Não cadastrado</span>` : `<span style="color:${SIT_COR.rota}">● Da rota</span>`;
 }
-function embTabela(tit, l, comPonto) {
+function embTabela(tit, l, comPonto, comRota) {
+  const cRota = comRota || ROT_SEL.size > 1;
   const sit = $("#oSit").value; l = l.filter(x => !sit || x.situacao === sit);
   $("#oEmbLista").innerHTML = `<div class="emb-box"><p style="margin:0 0 6px"><b>${tit}</b> · ${embPerTxt()} · ${l.length} pessoa(s) <button type="button" class="btn" style="padding:2px 10px;margin-left:8px" onclick="this.closest('.emb-box').remove()">fechar</button></p>` +
-    (l.length ? `<div class="gl-wrap"><table class="gl"><tr><th>Nome</th><th>Matrícula</th><th>Empresa</th><th>Situação</th><th>Vezes</th>${comPonto ? "" : (ROT_SEL.size > 1 ? "<th>Rota</th>" : "") + "<th>Pontos</th>"}<th>Dias</th><th>Horário (mais comum · faixa)</th><th>Último</th>${comPonto ? "<th></th>" : ""}</tr>` +
+    (l.length ? `<div class="gl-wrap"><table class="gl"><tr><th>Nome</th><th>Matrícula</th><th>Empresa</th><th>Situação</th><th>Vezes</th>${comPonto ? "" : (cRota ? "<th>Rota</th>" : "") + "<th>Pontos</th>"}<th>Dias</th><th>Horário (mais comum · faixa)</th><th>Último</th>${comPonto ? "<th></th>" : ""}</tr>` +
       l.map(x => `<tr><td data-l="Nome">${esc(x.nome || "–")}${/ITINER/i.test(x.tipopassageiro || "") ? ' <span class="chip">ITINERANTE</span>' : ""}</td><td data-l="Matrícula">${esc(x.matricula || "–")}</td>
-        <td data-l="Empresa">${esc(x.empresa || "–")}</td><td data-l="Situação">${sitTxt(x)}</td><td data-l="Vezes"><b>${x.vezes}</b></td>${comPonto ? "" : (ROT_SEL.size > 1 ? `<td data-l="Rota">${esc(Otim.norm(x.linha))}</td>` : "") + `<td data-l="Pontos">${x.pontos}</td>`}<td data-l="Dias">${x.dias}</td>
+        <td data-l="Empresa">${esc(x.empresa || "–")}</td><td data-l="Situação">${sitTxt(x)}</td><td data-l="Vezes"><b>${x.vezes}</b></td>${comPonto ? "" : (cRota ? `<td data-l="Rota">${esc(Otim.norm(x.linha))}</td>` : "") + `<td data-l="Pontos">${x.pontos}</td>`}<td data-l="Dias">${x.dias}</td>
         <td data-l="Horário">${esc(x.hora || "–")} · ${esc(x.hora_min || "")}–${esc(x.hora_max || "")}</td><td data-l="Último">${dBR(x.ultimo)}</td>${comPonto ? `<td><a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank" rel="noopener">mapa</a></td>` : ""}</tr>`).join("") + "</table></div>"
       : '<p class="muted">Ninguém nesse filtro.</p>') + "</div>";
   $("#oEmbLista").scrollIntoView({ behavior: "smooth", block: "nearest" });
