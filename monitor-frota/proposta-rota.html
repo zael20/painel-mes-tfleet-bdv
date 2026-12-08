@@ -54,10 +54,11 @@ async function carrega() {
 function monta() {
   $("#corpo").innerHTML = `<div class="bar"><b>Mostrar:</b>
       <button class="btn" data-v="antes">Antes</button><button class="btn" data-v="depois">Depois</button><button class="btn on" data-v="os2">Antes e depois</button></div>
+    ${D.rotas.length > 1 ? `<div class="bar"><b>Rota:</b> <button class="btn on" data-so="">Todas</button>${D.rotas.map(r => `<button class="btn" data-so="${esc(r.linha)}"><span style="color:${r.cor}">⬤</span> ${esc(r.linha)}</button>`).join("")}</div>` : ""}
     <div id="mapa"></div>
     <div class="leg"><span><i style="background:repeating-linear-gradient(90deg,#9aa5b1 0 6px,transparent 6px 11px)"></i>ANTES (traçado)</span><span><i style="background:#e6194b;height:5px"></i>DEPOIS (cor da rota)</span>
       <span>○ parada antes</span><span>● parada depois</span><span><i style="background:#ff9f1a"></i>parada que mudou de lugar (antes → depois)</span><span><i style="background:repeating-linear-gradient(90deg,#ff9f1a 0 4px,transparent 4px 8px)"></i>passageiros movidos → parada da nova rota</span></div>
-    <div class="cards">${D.rotas.map(r => `<div class="card" style="border-top:4px solid ${r.cor}"><div class="tt">${esc(r.linha)} · ${esc(r.sentido)}</div>
+    <div class="cards">${D.rotas.map(r => `<div class="card" data-card="${esc(r.linha)}" style="border-top:4px solid ${r.cor};cursor:pointer" title="Clique para ver só esta rota"><div class="tt">${esc(r.linha)} · ${esc(r.sentido)}</div>
       <div>Traçado: ${f1(r.km[0])} km → <b>${f1(r.km[1])} km</b></div>
       <div>Tempo estimado: <b>${Math.abs(r.dMin) < 0.5 ? "sem mudança" : r.dMin < 0 ? Math.round(-r.dMin) + " min a menos" : Math.round(r.dMin) + " min a mais"}</b></div>
       <div>Passageiros por viagem: ${f1(r.carga[0])} → <b>${f1(r.carga[1])}</b></div>
@@ -66,6 +67,9 @@ function monta() {
       ${r.longeDia ? `<div style="color:var(--crit)">⚠ ~${f1(r.longeDia)} pessoa(s)/dia a mais de 500 m a pé</div>` : ""}</div>`).join("")}</div>
     <h3>Resumo</h3><pre>${esc(D.texto)}</pre>`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { ver = b.dataset.v; document.querySelectorAll("[data-v]").forEach(x => x.classList.toggle("on", x === b)); desenha(false); });
+  const escolhe = l => { soR = l; document.querySelectorAll("[data-so]").forEach(x => x.classList.toggle("on", x.dataset.so === l)); document.querySelectorAll("[data-card]").forEach(c => c.style.opacity = !l || c.dataset.card === l ? 1 : .45); desenha(true); };
+  document.querySelectorAll("[data-so]").forEach(b => b.onclick = () => escolhe(b.dataset.so));
+  document.querySelectorAll("[data-card]").forEach(c => c.onclick = () => escolhe(soR === c.dataset.card ? "" : c.dataset.card));
   mapa = L.map("mapa", { preferCanvas: true });
   mapa.attributionControl.setPrefix(false);
   const sat = L.tileLayer("https://api.maptiler.com/maps/satellite/256/{z}/{x}/{y}.jpg?key=" + MAPTILER_KEY, { maxZoom: 20, attribution: "© MapTiler © OpenStreetMap" });
@@ -74,11 +78,12 @@ function monta() {
   L.control.layers({ "Satélite": sat, "Ruas": ruas }, null, { position: "topright" }).addTo(mapa);
   desenha(true);
 }
+let soR = "";
 function desenha(ajusta) {
   if (cam) mapa.removeLayer(cam);
   cam = L.featureGroup().addTo(mapa);
   const antes = ver !== "depois", depois = ver !== "antes", foco = [];
-  for (const r of D.rotas) {
+  for (const r of D.rotas.filter(r => !soR || r.linha === soR)) {
     if (antes) {
       L.polyline(r.antes.pontos, { color: ver === "antes" ? r.cor : "#9aa5b1", weight: 4, opacity: .9, dashArray: ver === "antes" ? null : "7 6" }).bindTooltip(esc(r.linha) + " · ANTES").addTo(cam);
       for (const s of r.antes.paradas) L.circleMarker([s.lat, s.lon], { radius: 6, color: r.cor, weight: 3, fillColor: "#fff", fillOpacity: ver === "antes" ? 1 : .3 })
@@ -96,7 +101,7 @@ function desenha(ajusta) {
     }
     foco.push(...r.antes.paradas.map(s => [s.lat, s.lon]), ...r.depois.paradas.map(s => [s.lat, s.lon]));
   }
-  if (depois) for (const m of D.movidos || []) {
+  if (depois) for (const m of (D.movidos || []).filter(m => !soR || m.de === soR || m.para === soR)) {
     if (m.parada) L.polyline([[m.lat, m.lon], m.parada], { color: m.ape > 500 ? "#e5484d" : "#ff9f1a", weight: 2, dashArray: "5 5" }).addTo(cam);
     L.circleMarker([m.lat, m.lon], { radius: Math.min(6 + Math.sqrt(m.pessoas) * 3, 16), color: "#fff", weight: 2, fillColor: m.cor, fillOpacity: .9 })
       .bindTooltip(`${m.pessoas} pessoa(s) (~${f1(m.dia)}/dia): ${esc(m.de)} → <b>${esc(m.para)}</b><br>${m.ape} m a pé até a parada`).addTo(cam);
