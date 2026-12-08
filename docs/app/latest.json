@@ -1,9 +1,17 @@
 {
-  "versionCode": 30,
-  "versionName": "0.8.4",
+  "versionCode": 31,
+  "versionName": "0.8.5",
   "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/monitor-frota.apk",
-  "notes": "Botao 'Instalar apps que faltam' (tenta de novo na hora) e mostra o motivo quando um app da pasta do GitHub nao instala.",
+  "notes": "Apps opcionais (Apontamento, Tracker): so instala onde nao existe; onde ja tem, conta como OK.",
   "apps": [
+    {
+      "pkg": "br.com.tfleet.apontamentomobile",
+      "name": "Apontamento Mobile",
+      "versionCode": 104,
+      "versionName": "9.6.0",
+      "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/opcional/Bdv-9.6.0.apk",
+      "optional": true
+    },
     {
       "pkg": "br.com.araujoabreu.poolmotorista",
       "name": "POOL Motorista",
@@ -17,6 +25,14 @@
       "versionCode": 2071,
       "versionName": "1.5.3",
       "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/rustdesk-1.5.3-aarch64.apk"
+    },
+    {
+      "pkg": "br.com.tfleet.trackering",
+      "name": "TFleet Tracker",
+      "versionCode": 58,
+      "versionName": "3.2.3",
+      "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/apps/opcional/tracker.apk",
+      "optional": true
     }
   ]
 }
