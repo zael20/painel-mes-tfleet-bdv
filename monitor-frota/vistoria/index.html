@@ -955,8 +955,9 @@ function tripLoad(fr) {
     if (!v) return null;
     // janela do GPS limitada a 12 h (viagem aberta e esquecida nao vira consulta pesada)
     var fim = new Date(Math.min(v.chegada_ts ? +new Date(v.chegada_ts) : Date.now(), +new Date(v.saida_ts) + 43200000)).toISOString();
-    var g = "samples?device_name=eq." + fr + "&ts=gte." + encodeURIComponent(v.saida_ts) + "&ts=lte." + encodeURIComponent(fim) + "&lat=not.is.null&select=lat,lon&order=ts&limit=1000";
-    return fetch(SB.url + "/rest/v1/" + g, { headers: hdr({}) }).then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
+    // trajeto LIMPO (mesma limpeza do BI: sem pulos de antena/rede nem posicao velha repetida)
+    return fetch(SB.url + "/rest/v1/rpc/vistoria_trajeto", { method: "POST", headers: hdr({ "Content-Type": "application/json" }), body: JSON.stringify({ p_frota: fr, p_de: v.saida_ts, p_ate: fim }) })
+      .then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
       .then(function (pts) { v.pts = pts; return v; });
   }).then(function (v) { tripCache[fr] = { at: Date.now(), v: v }; return v; });
 }
