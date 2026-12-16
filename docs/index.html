@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.0</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.1</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -1161,12 +1161,13 @@ function renderAparelhos() {
   const rows = fleet.map(s => {
     const m = minsAgo(s.ts);
     const sig = m <= ONLINE_MIN ? ["good", "online"] : m <= LATE_MIN ? ["warn", "atrasado"] : ["crit", "sem sinal"];
-    const ver = s.app_version || "–";
+    // sem app_version = app anterior a 0.5 (nao mandava a versao) -> tambem e desatualizado
+    const ver = s.app_version || "antiga (<0.5)";
     // versionName do manifesto vem como "0.5.0"; comparamos texto (suficiente para avisar)
     // so e desatualizado se for MENOR que a mais recente (0.8.4 > 0.8.3 nao e desatualizado)
     const vcmp = (a, b) => { const x = String(a).split("."), y = String(b).split(".");
       for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (parseInt(x[i]) || 0) - (parseInt(y[i]) || 0); if (d) return d; } return 0; };
-    const old = latestName && ver !== "–" && /^\d/.test(ver) && vcmp(ver, latestName) < 0;
+    const old = latestName && (!s.app_version || (/^\d/.test(ver) && vcmp(ver, latestName) < 0));
     return { s, sig, ver, old, m };
   }).sort((a, b) => String(a.s.device_name || a.s.device_id).localeCompare(String(b.s.device_name || b.s.device_id), undefined, { numeric: true }));   // A-Z pelo nº do carro (2 antes de 10)
   const dis = mode !== "live" ? "disabled" : "";
