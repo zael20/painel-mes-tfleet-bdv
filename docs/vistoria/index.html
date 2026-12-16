@@ -83,6 +83,10 @@ h3 { font: 700 17px/1.15 var(--font-display); text-transform: uppercase; letter-
 .last b { color: var(--fg); font-weight: 600; }
 .trip { margin-top: 10px; border-radius: var(--r); background: var(--surface-2); padding: 10px 12px; font-size: 14px; color: var(--muted); display: grid; gap: 2px; }
 .trip b { color: var(--fg); font-weight: 600; font-size: 16px; }
+.monver { margin-top: 8px; border-radius: var(--r); background: var(--surface-2); padding: 8px 12px; font-size: 14px; color: var(--muted); }
+.monver b { color: var(--fg); }
+.monver .old { color: #ff9f0a; font-weight: 600; }
+.trip .tleg { font-size: 12px; line-height: 1.35; margin-top: 4px; }
 .trip .tmap { margin-top: 6px; width: 100%; height: 190px; border-radius: 8px; background: #0b1520; display: block; }
 .last .lnk { justify-self: start; border: 0; background: none; padding: 2px 0; color: var(--accent); font-weight: 600; text-decoration: underline; font-size: 14px; }
 .prefill { border-radius: var(--r); background: var(--ok-bg); color: var(--ok); padding: 8px 12px; font-size: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -339,6 +343,8 @@ body.tf-cv::before { content: ""; position: fixed; z-index: 4; left: 0; right: 0
         <div class="last" id="lastInfo"><span>Digite o número do carro.</span></div>
       </div>
       <div class="trip" id="tripInfo" hidden></div>
+      <!-- TEMPORARIO (versao do Monitor): remover junto com o bloco MONVER do JS quando todos os celulares estiverem com depuracao ativa -->
+      <div class="monver" id="monVer" hidden></div>
       <div class="prefill" id="prefill" hidden><span id="prefillTxt"></span><button type="button" id="clearBtn">Começar do zero</button></div>
       <div class="cham" id="chamBox" hidden></div>
     </div>
@@ -956,9 +962,9 @@ function tripLoad(fr) {
     // janela do GPS limitada a 12 h (viagem aberta e esquecida nao vira consulta pesada)
     var fim = new Date(Math.min(v.chegada_ts ? +new Date(v.chegada_ts) : Date.now(), +new Date(v.saida_ts) + 43200000)).toISOString();
     // trajeto LIMPO (mesma limpeza do BI: sem pulos de antena/rede nem posicao velha repetida)
-    return fetch(SB.url + "/rest/v1/rpc/vistoria_trajeto", { method: "POST", headers: hdr({ "Content-Type": "application/json" }), body: JSON.stringify({ p_frota: fr, p_de: v.saida_ts, p_ate: fim }) })
+    return fetch(SB.url + "/rest/v1/rpc/vistoria_trajeto2", { method: "POST", headers: hdr({ "Content-Type": "application/json" }), body: JSON.stringify({ p_frota: fr, p_de: v.saida_ts, p_ate: fim }) })
       .then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
-      .then(function (pts) { v.pts = pts; return v; });
+      .then(function (pts) { v.pts = pts; return tripOficial(v); });
   }).then(function (v) { tripCache[fr] = { at: Date.now(), v: v }; return v; });
 }
 var leafP = null;
@@ -971,22 +977,80 @@ function loadLeaflet() {
   });
   return leafP;
 }
-function drawTripMap(box, pts) {
-  pts = (pts || []).filter(function (p, i, arr) { return i === 0 || p.lat !== arr[i - 1].lat || p.lon !== arr[i - 1].lon; });
-  if (pts.length < 2) { box.appendChild(el("span", { text: "Sem GPS do celular nessa viagem." })); return; }
+// rota oficial (tracado do mapa de roteirizacao TFleet, tabela rotas_tracado) pelo nome da linha + sentido
+function normLinha(t) { return String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toUpperCase(); }
+function tripOficial(v) {
+  var sent = v.tipo === "VOLTA" ? "VOLTA" : "IDA";
+  var q = "rotas_tracado?linha_norm=eq." + encodeURIComponent(normLinha(v.linha)) + "&select=sentido,pontos";
+  return fetch(SB.url + "/rest/v1/" + q, { headers: hdr({}) }).then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
+    .then(function (rows) { var t = rows.filter(function (x) { return x.sentido === sent; })[0] || rows[0]; v.oficial = t && t.pontos && t.pontos.length > 1 ? t.pontos : null; return v; });
+}
+function mDist(a, b) { // metros, aproximacao plana (distancias curtas)
+  var k = 111320, x = (b[1] - a[1]) * k * Math.cos(a[0] * Math.PI / 180), y = (b[0] - a[0]) * k; return Math.sqrt(x * x + y * y);
+}
+function mSeg(p, a, b) { // distancia do ponto p ao segmento a-b
+  var k = 111320, c = Math.cos(p[0] * Math.PI / 180);
+  var ax = (a[1] - p[1]) * k * c, ay = (a[0] - p[0]) * k, bx = (b[1] - p[1]) * k * c, by = (b[0] - p[0]) * k;
+  var dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+  var x = ax + t * dx, y = ay + t * dy; return Math.sqrt(x * x + y * y);
+}
+// Classifica o GPS: (1) pulo impossivel p/ onibus (>110 km/h indo e voltando) = bug, descarta;
+// (2) salto com GPS parado/sem leitura (>3 min ou velocidade impossivel) = trecho sem sinal, tracejado;
+// (3) 3+ pontos seguidos a mais de 300 m do tracado oficial = desvio real, em vermelho.
+var VMAX = 110, FORA_M = 300;
+function tripClassify(raw, oficial) {
+  var p = raw.map(function (r) { return { ll: [+r.lat, +r.lon], t: +new Date(r.ts) }; }), bug = 0, changed = true;
+  function kmh(a, b) { var dt = Math.max(1, (b.t - a.t) / 1000); return mDist(a.ll, b.ll) / dt * 3.6; }
+  while (changed) {
+    changed = false;
+    for (var i = 1; i < p.length - 1; i++) if (kmh(p[i - 1], p[i]) > VMAX && kmh(p[i], p[i + 1]) > VMAX) { p.splice(i, 1); bug++; changed = true; i--; }
+  }
+  p.forEach(function (q, i) {
+    if (i === 0) { q.gap = false; return; }
+    var d = mDist(p[i - 1].ll, q.ll), dt = (q.t - p[i - 1].t) / 1000;
+    q.gap = d > 400 && (dt > 180 || kmh(p[i - 1], q) > VMAX);
+  });
+  if (oficial) {
+    p.forEach(function (q) { var m = Infinity; for (var j = 1; j < oficial.length; j++) m = Math.min(m, mSeg(q.ll, oficial[j - 1], oficial[j])); q.longe = m > FORA_M; });
+    var run = [];
+    p.concat([{ longe: false }]).forEach(function (q) { if (q.longe) run.push(q); else { if (run.length >= 3) run.forEach(function (r) { r.fora = true; }); run = []; } });
+  }
+  return { p: p, bug: bug };
+}
+function drawTripMap(box, v) {
+  var raw = (v.pts || []);
+  if (raw.length < 2) { box.appendChild(el("span", { text: "Sem GPS do celular nessa viagem." })); return; }
   var div = el("div", { class: "tmap" }); box.appendChild(div);
+  var leg = el("span", { class: "tleg" }); box.appendChild(leg);
   loadLeaflet().then(function () {
-    var ll = pts.map(function (p) { return [+p.lat, +p.lon]; });
+    var c = tripClassify(raw, v.oficial), p = c.p;
     var m = L.map(div, { zoomControl: false, attributionControl: false, scrollWheelZoom: false });
     L.tileLayer("https://api.maptiler.com/maps/satellite/256/{z}/{x}/{y}.jpg?key=" + MT_KEY, { maxZoom: 19 }).addTo(m);
-    var line = L.polyline(ll, { color: "#ffd60a", weight: 4 }).addTo(m);
-    L.circleMarker(ll[0], { radius: 6, color: "#fff", weight: 2, fillColor: "#34c759", fillOpacity: 1 }).addTo(m).bindTooltip("Saída");
-    L.circleMarker(ll[ll.length - 1], { radius: 6, color: "#fff", weight: 2, fillColor: "#ff3b30", fillOpacity: 1 }).addTo(m).bindTooltip("Chegada");
-    m.fitBounds(line.getBounds(), { padding: [16, 16] });
-  }).catch(function () { div.remove(); box.appendChild(el("span", { text: "Mapa indisponível sem internet." })); });
+    var all = p.map(function (q) { return q.ll; });
+    if (v.oficial) { L.polyline(v.oficial, { color: "#ffffff", weight: 7, opacity: 0.45 }).addTo(m); all = all.concat(v.oficial); }
+    // segmentos: amarelo = na rota, vermelho = fora do tracado, tracejado branco = sem sinal
+    var foraM = 0, gaps = 0;
+    for (var i = 1; i < p.length; i++) {
+      var a = p[i - 1], b = p[i], st;
+      if (b.gap) { st = { color: "#e5e7eb", weight: 2, dashArray: "6 6" }; gaps++; }
+      else if (a.fora && b.fora) { st = { color: "#ff3b30", weight: 4 }; foraM += mDist(a.ll, b.ll); }
+      else st = { color: "#ffd60a", weight: 4 };
+      L.polyline([a.ll, b.ll], st).addTo(m);
+    }
+    L.circleMarker(p[0].ll, { radius: 6, color: "#fff", weight: 2, fillColor: "#34c759", fillOpacity: 1 }).addTo(m).bindTooltip("Saída");
+    L.circleMarker(p[p.length - 1].ll, { radius: 6, color: "#fff", weight: 2, fillColor: "#ff3b30", fillOpacity: 1 }).addTo(m).bindTooltip("Chegada");
+    m.fitBounds(L.latLngBounds(all), { padding: [16, 16] });
+    var t = ["Amarelo: trajeto do GPS"];
+    t.push(v.oficial ? "faixa clara: rota oficial" : "rota oficial não cadastrada para esta linha");
+    if (foraM > 0) t.push("vermelho: fora da rota (" + (foraM / 1000).toFixed(1).replace(".", ",") + " km)");
+    if (gaps) t.push("tracejado: sem sinal de GPS (" + gaps + "x)");
+    if (c.bug) t.push(c.bug + " ponto" + (c.bug > 1 ? "s" : "") + " de GPS com defeito descartado" + (c.bug > 1 ? "s" : ""));
+    leg.textContent = t.join(" · ");
+  }).catch(function () { div.remove(); leg.remove(); box.appendChild(el("span", { text: "Mapa indisponível sem internet." })); });
 }
 function hm(iso) { return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Belem", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); }
 function paintTrip() {
+  paintMonVer();
   var box = $("tripInfo"), t = form.tag, fr = t ? String(parseInt(t, 10)) : "";
   clearTimeout(tripTimer);
   if (!fr || IS_PREVIEW) { box.hidden = true; return; }
@@ -1001,11 +1065,37 @@ function paintTrip() {
       box.appendChild(el("b", { text: v.linha + (v.tipo && v.tipo !== "NA" ? " · " + v.tipo : "") }));
       box.appendChild(el("span", { text: hm(v.saida_ts) + " → " + (v.chegada_ts ? hm(v.chegada_ts) : "em andamento") + (v.ocupacao != null ? " · " + v.ocupacao + " passageiros" : "") }));
       if (v.motorista) box.appendChild(el("span", { text: v.motorista }));
-      drawTripMap(box, v.pts);
+      drawTripMap(box, v);
     }).catch(function () { if (form.tag === t) { box.textContent = ""; box.appendChild(el("span", { text: "Última viagem: sem conexão agora." })); } });
   }, 400);
 }
 function fmtDateISO(iso) { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem" }).format(new Date(iso)); }
+
+// ---- MONVER (TEMPORARIO): versao do app Monitor no celular do carro. Remover este bloco + div#monVer + chamada em paintTrip.
+var monLatest = null;
+function vcmp(a, b) { var x = String(a).split("."), y = String(b).split("."); for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (parseInt(x[i]) || 0) - (parseInt(y[i]) || 0); if (d) return d; } return 0; }
+function paintMonVer() {
+  var box = $("monVer"), t = form.tag, fr = t ? String(parseInt(t, 10)) : "";
+  if (!fr || IS_PREVIEW) { box.hidden = true; return; }
+  var desde = encodeURIComponent(new Date(Date.now() - 3 * 86400000).toISOString());
+  var lat = monLatest ? Promise.resolve(monLatest) : fetch("../app/latest.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; }).then(function (j) { monLatest = j; return j; });
+  var ver = fetch(SB.url + "/rest/v1/samples?device_name=eq." + fr + "&app_version=not.is.null&ts=gte." + desde + "&select=app_version,ts&order=ts.desc&limit=1", { headers: hdr({}) }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  var ult = fetch(SB.url + "/rest/v1/samples?device_name=eq." + fr + "&ts=gte." + desde + "&select=ts&order=ts.desc&limit=1", { headers: hdr({}) }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  Promise.all([lat, ver, ult]).then(function (r) {
+    if (form.tag !== t) return;
+    var latest = r[0] && r[0].versionName, v = r[1], u = r[2];
+    if (v === null && u === null) { box.hidden = true; return; }
+    box.hidden = false; box.textContent = "";
+    var nome = v && v[0] ? v[0].app_version : null;
+    var old = latest && (!nome || vcmp(nome, latest) < 0);
+    box.appendChild(document.createTextNode("Monitor no celular: "));
+    box.appendChild(el("b", { text: nome || (u && u[0] ? "antiga (<0.5)" : "sem dados nos últimos 3 dias") }));
+    if (old && (nome || (u && u[0]))) box.appendChild(el("span", { class: "old", text: " · desatualizado, atualizar para " + latest }));
+    else if (nome && latest) box.appendChild(document.createTextNode(" · atualizado"));
+    if (u && u[0]) { var m = Math.round((Date.now() - new Date(u[0].ts)) / 60000); box.appendChild(document.createTextNode(" · último sinal " + (m < 60 ? "há " + m + " min" : m < 1440 ? "há " + Math.round(m / 60) + " h" : fmtDT(u[0].ts)))); }
+  });
+}
+// ---- fim MONVER
 
 // ---------------------------------------------------------------- salvar
 function save() {
