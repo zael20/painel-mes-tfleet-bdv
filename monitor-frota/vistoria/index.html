@@ -81,6 +81,9 @@ h3 { font: 700 17px/1.15 var(--font-display); text-transform: uppercase; letter-
 .last { flex: 1; min-width: 0; border-radius: var(--r); background: var(--surface-2); padding: 10px 12px; font-size: 14px; color: var(--muted);
   display: grid; align-content: center; gap: 2px; }
 .last b { color: var(--fg); font-weight: 600; }
+.trip { margin-top: 10px; border-radius: var(--r); background: var(--surface-2); padding: 10px 12px; font-size: 14px; color: var(--muted); display: grid; gap: 2px; }
+.trip b { color: var(--fg); font-weight: 600; font-size: 16px; }
+.trip .tmap { margin-top: 6px; width: 100%; height: 190px; border-radius: 8px; background: #0b1520; display: block; }
 .last .lnk { justify-self: start; border: 0; background: none; padding: 2px 0; color: var(--accent); font-weight: 600; text-decoration: underline; font-size: 14px; }
 .prefill { border-radius: var(--r); background: var(--ok-bg); color: var(--ok); padding: 8px 12px; font-size: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .prefill span { flex: 1; min-width: 180px; }
@@ -335,6 +338,7 @@ body.tf-cv::before { content: ""; position: fixed; z-index: 4; left: 0; right: 0
         <input id="tag" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="00" aria-label="Número do carro">
         <div class="last" id="lastInfo"><span>Digite o número do carro.</span></div>
       </div>
+      <div class="trip" id="tripInfo" hidden></div>
       <div class="prefill" id="prefill" hidden><span id="prefillTxt"></span><button type="button" id="clearBtn">Começar do zero</button></div>
       <div class="cham" id="chamBox" hidden></div>
     </div>
@@ -926,6 +930,7 @@ function paintCham() {
   });
 }
 function paintLast() {
+  paintTrip();
   var box = $("lastInfo"), t = form.tag; box.textContent = "";
   if (!t) { box.appendChild(el("span", { text: "Digite o número do carro." })); return; }
   var l = latest[t];
@@ -938,6 +943,68 @@ function paintLast() {
   lk.addEventListener("click", function () { openCar(t); });
   box.appendChild(lk);
 }
+
+// ---------------------------------------------------------------- ultima viagem do carro (TFleet -> tabela viagens) + trajeto (GPS do Monitor)
+var MT_KEY = "G2MUHW7Q8hatR3VYbHUz", tripCache = {}, tripTimer = null;
+function tripLoad(fr) {
+  if (tripCache[fr] && Date.now() - tripCache[fr].at < 300000) return Promise.resolve(tripCache[fr].v);
+  var q = "viagens?frota=eq." + fr + "&select=linha,tipo,motorista,saida_ts,chegada_ts,ocupacao&order=saida_ts.desc&limit=8";
+  return fetch(SB.url + "/rest/v1/" + q, { headers: hdr({}) }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (rows) {
+    // ignora registros-relampago (abre/fecha em menos de 2 min, tipo NA)
+    var v = rows.filter(function (x) { return !(x.chegada_ts && new Date(x.chegada_ts) - new Date(x.saida_ts) < 120000); })[0] || null;
+    if (!v) return null;
+    // janela do GPS limitada a 12 h (viagem aberta e esquecida nao vira consulta pesada)
+    var fim = new Date(Math.min(v.chegada_ts ? +new Date(v.chegada_ts) : Date.now(), +new Date(v.saida_ts) + 43200000)).toISOString();
+    var g = "samples?device_name=eq." + fr + "&ts=gte." + encodeURIComponent(v.saida_ts) + "&ts=lte." + encodeURIComponent(fim) + "&lat=not.is.null&select=lat,lon&order=ts&limit=1000";
+    return fetch(SB.url + "/rest/v1/" + g, { headers: hdr({}) }).then(function (r) { return r.ok ? r.json() : []; }).catch(function () { return []; })
+      .then(function (pts) { v.pts = pts; return v; });
+  }).then(function (v) { tripCache[fr] = { at: Date.now(), v: v }; return v; });
+}
+var leafP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafP) return leafP;
+  leafP = new Promise(function (ok, no) {
+    var c = document.createElement("link"); c.rel = "stylesheet"; c.href = "leaflet.css"; document.head.appendChild(c);
+    var j = document.createElement("script"); j.src = "leaflet.js"; j.onload = ok; j.onerror = function () { leafP = null; no(); }; document.head.appendChild(j);
+  });
+  return leafP;
+}
+function drawTripMap(box, pts) {
+  pts = (pts || []).filter(function (p, i, arr) { return i === 0 || p.lat !== arr[i - 1].lat || p.lon !== arr[i - 1].lon; });
+  if (pts.length < 2) { box.appendChild(el("span", { text: "Sem GPS do celular nessa viagem." })); return; }
+  var div = el("div", { class: "tmap" }); box.appendChild(div);
+  loadLeaflet().then(function () {
+    var ll = pts.map(function (p) { return [+p.lat, +p.lon]; });
+    var m = L.map(div, { zoomControl: false, attributionControl: false, scrollWheelZoom: false });
+    L.tileLayer("https://api.maptiler.com/maps/satellite/256/{z}/{x}/{y}.jpg?key=" + MT_KEY, { maxZoom: 19 }).addTo(m);
+    var line = L.polyline(ll, { color: "#ffd60a", weight: 4 }).addTo(m);
+    L.circleMarker(ll[0], { radius: 6, color: "#fff", weight: 2, fillColor: "#34c759", fillOpacity: 1 }).addTo(m).bindTooltip("Saída");
+    L.circleMarker(ll[ll.length - 1], { radius: 6, color: "#fff", weight: 2, fillColor: "#ff3b30", fillOpacity: 1 }).addTo(m).bindTooltip("Chegada");
+    m.fitBounds(line.getBounds(), { padding: [16, 16] });
+  }).catch(function () { div.remove(); box.appendChild(el("span", { text: "Mapa indisponível sem internet." })); });
+}
+function hm(iso) { return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Belem", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)); }
+function paintTrip() {
+  var box = $("tripInfo"), t = form.tag, fr = t ? String(parseInt(t, 10)) : "";
+  clearTimeout(tripTimer);
+  if (!fr || IS_PREVIEW) { box.hidden = true; return; }
+  tripTimer = setTimeout(function () {
+    box.hidden = false; box.textContent = ""; box.appendChild(el("span", { text: "Buscando a última viagem do carro " + fr + "…" }));
+    tripLoad(fr).then(function (v) {
+      if (form.tag !== t) return;
+      box.textContent = "";
+      if (!v) { box.appendChild(el("span", { text: "Última viagem: nenhuma registrada na TFleet." })); return; }
+      var d = daysAgo(fmtDateISO(v.saida_ts));
+      box.appendChild(el("span", { text: "Última viagem · " + fmtDate(fmtDateISO(v.saida_ts)) + " · " + (d === 0 ? "hoje" : "há " + plural(d, "dia", "dias")) }));
+      box.appendChild(el("b", { text: v.linha + (v.tipo && v.tipo !== "NA" ? " · " + v.tipo : "") }));
+      box.appendChild(el("span", { text: hm(v.saida_ts) + " → " + (v.chegada_ts ? hm(v.chegada_ts) : "em andamento") + (v.ocupacao != null ? " · " + v.ocupacao + " passageiros" : "") }));
+      if (v.motorista) box.appendChild(el("span", { text: v.motorista }));
+      drawTripMap(box, v.pts);
+    }).catch(function () { if (form.tag === t) { box.textContent = ""; box.appendChild(el("span", { text: "Última viagem: sem conexão agora." })); } });
+  }, 400);
+}
+function fmtDateISO(iso) { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Belem" }).format(new Date(iso)); }
 
 // ---------------------------------------------------------------- salvar
 function save() {

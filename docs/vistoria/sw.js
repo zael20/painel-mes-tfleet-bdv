@@ -1,6 +1,6 @@
 // Vistoria BDV: guarda o app para abrir sem internet. Chamadas ao Supabase passam direto (a fila offline fica no app).
-var CACHE = "vistoria-bdv-v20";
-var SHELL = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+var CACHE = "vistoria-bdv-v21";
+var SHELL = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "leaflet.js", "leaflet.css"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
