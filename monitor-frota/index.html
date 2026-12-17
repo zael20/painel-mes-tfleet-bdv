@@ -1223,7 +1223,7 @@ function renderAparelhos() {
   el.querySelectorAll(".apcmd").forEach(sel => sel.addEventListener("change", () => { const v = sel.value; sel.value = ""; if (v) sendCmd(sel.dataset.id, v); }));
 }
 
-// apps do celular: ultima lista enviada pelo Monitor (evento apps_instalados, 0.8.6+) + resultado dos ultimos comandos de instalar
+// apps do celular: ultima lista enviada pelo Monitor (evento apps_instalados, 0.8.9+) + resultado dos ultimos comandos de instalar
 async function showAppsBox(id) {
   const nome = fleet.find(x => x.device_id === id)?.device_name || id;
   const [r1, r2] = await Promise.all([
@@ -1245,7 +1245,7 @@ async function showAppsBox(id) {
   if (!box) { box = document.createElement("div"); box.id = "appsBox"; box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px"; document.body.appendChild(box); }
   box.innerHTML = `<div style="background:var(--card,#fff);color:inherit;max-width:900px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Apps do celular · ${esc(nome)}</b><button id="appsClose">Fechar</button></div>
-    <div class="aptype-note">${ev ? "Lista enviada pelo celular em " + fmtTime(ev.ts) : "Este celular ainda não mandou a lista (precisa do Monitor 0.8.6 ou mais novo)."}</div>
+    <div class="aptype-note">${ev ? "Lista enviada pelo celular em " + fmtTime(ev.ts) : "Este celular ainda não mandou a lista (precisa do Monitor 0.8.9 ou mais novo)."}</div>
     ${linhas ? `<table class="aptable" style="margin-top:8px"><thead><tr><th>App</th><th>Versão no celular</th><th>No quiosque</th><th>Versão no GitHub</th><th>Situação</th></tr></thead><tbody>${linhas}</tbody></table>` : ""}
     <div style="margin-top:12px"><b>Últimas instalações por comando</b></div>
     ${cmds ? `<table class="aptable" style="margin-top:6px"><tbody>${cmds}</tbody></table>` : `<div class="empty">Nenhuma ainda.</div>`}</div>`;
