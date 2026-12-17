@@ -1,8 +1,8 @@
 {
-  "versionCode": 35,
-  "versionName": "0.8.9",
+  "versionCode": 36,
+  "versionName": "0.9.0",
   "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/monitor-frota.apk",
-  "notes": "Lista de apps e versoes por carro no painel + estilo dos avisos do quiosque.",
+  "notes": "Fila de comandos: varios comandos em sequencia sao executados um por um.",
   "apps": [
     {
       "pkg": "br.com.tfleet.apontamentomobile",
