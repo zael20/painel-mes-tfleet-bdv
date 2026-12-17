@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.5</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.6</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -1241,7 +1241,7 @@ async function showAppsBox(id) {
   const nome = fleet.find(x => x.device_id === id)?.device_name || id;
   const [r1, r2] = await Promise.all([
     sb.from("events").select("ts,detail").eq("device_id", id).eq("type", "apps_instalados").order("ts", { ascending: false }).limit(1),
-    sb.from("events").select("ts,type,message").eq("device_id", id).in("type", ["comando_remoto", "app_auxiliar"]).order("ts", { ascending: false }).limit(8)]);
+    sb.from("events").select("ts,type,message,detail").eq("device_id", id).in("type", ["comando_remoto", "app_auxiliar"]).order("ts", { ascending: false }).limit(60)]);
   if (r1.error) { alert("Erro ao ler: " + r1.error.message); return; }
   const ev = (r1.data || [])[0];
   let det = ev && ev.detail; if (typeof det === "string") { try { det = JSON.parse(det); } catch (e) { det = null; } }
@@ -1253,15 +1253,29 @@ async function showAppsBox(id) {
     return `<tr><td>${esc(x.name || x.pkg)}<div class="aptype-note mono">${esc(x.pkg)}</div></td><td class="mono">${esc(x.version || "–")}</td>
       <td>${x.kiosk ? "✔ liberado" : "–"}</td><td>${x.github_version ? esc(x.github_version) + (x.optional ? " (opcional)" : "") : "–"}</td><td>${st}</td></tr>`;
   }).join("");
-  const cmds = (r2.data || []).map(e => `<tr><td class="mono">${fmtTime(e.ts)}</td><td>${esc(e.message || "")}</td></tr>`).join("");
+  // historico: comandos enviados (fila config.cmds + cmd) x resultado (evento comando_remoto com o mesmo id)
+  const evs = (r2.data || []).map(e => { let d = e.detail; if (typeof d === "string") { try { d = JSON.parse(d); } catch (x) { d = {}; } } return Object.assign({}, e, { d: d || {} }); });
+  const res = {}; evs.forEach(e => { if (e.type === "comando_remoto" && e.d.id && !res[e.d.id]) res[e.d.id] = e; });
+  const dc = deviceConfig[id] || {};
+  const enviados = (dc.cmds || []).slice(); if (dc.cmd && dc.cmd.id && !enviados.some(c => c.id === dc.cmd.id)) enviados.push(dc.cmd);
+  enviados.sort((a, b) => Number(b.id) - Number(a.id));
+  const cmds = enviados.map(c => {
+    const r = res[c.id]; const quando = Number(c.id) ? fmtTime(new Date(Number(c.id)).toISOString()) : "–";
+    const st = !r ? `<span class="pill warn">⏳ aguardando o celular</span>` : r.d.ok === false ? `<span class="pill crit">✖ falhou</span>` : `<span class="pill good">✔ aplicado</span>`;
+    const det = c.url || c.pkg || (c.action === "config" ? Object.keys(c).filter(k => !["id","action"].includes(k)).join(", ") : "") || "";
+    return `<tr><td class="mono">${quando}</td><td>${esc(CMD_NOMES[c.label || c.action] || c.label || c.action)}${det ? `<div class="aptype-note mono">${esc(det)}</div>` : ""}</td><td>${st}</td><td>${r ? esc(fmtTime(r.ts) + " · " + (r.message || "")) : "–"}</td></tr>`;
+  }).join("");
+  const aux = evs.filter(e => e.type === "app_auxiliar").slice(0, 5).map(e => `<tr><td class="mono">${fmtTime(e.ts)}</td><td>${esc(e.message || "")}</td></tr>`).join("");
   let box = document.getElementById("appsBox");
   if (!box) { box = document.createElement("div"); box.id = "appsBox"; box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px"; document.body.appendChild(box); }
   box.innerHTML = `<div style="background:var(--panel);color:var(--ink);border:1px solid var(--line);max-width:900px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Apps do celular · ${esc(nome)}</b><button id="appsClose">Fechar</button></div>
     <div class="aptype-note">${ev ? "Lista enviada pelo celular em " + fmtTime(ev.ts) : "Este celular ainda não mandou a lista (precisa do Monitor 0.8.9 ou mais novo)."}</div>
     ${linhas ? `<table class="aptable" style="margin-top:8px"><thead><tr><th>App</th><th>Versão no celular</th><th>No quiosque</th><th>Versão no GitHub</th><th>Situação</th></tr></thead><tbody>${linhas}</tbody></table>` : ""}
-    <div style="margin-top:12px"><b>Últimas instalações por comando</b></div>
-    ${cmds ? `<table class="aptable" style="margin-top:6px"><tbody>${cmds}</tbody></table>` : `<div class="empty">Nenhuma ainda.</div>`}</div>`;
+    <div style="margin-top:12px"><b>Comandos enviados</b></div>
+    ${cmds ? `<table class="aptable" style="margin-top:6px"><thead><tr><th>Enviado</th><th>Comando</th><th>Situação</th><th>Resposta do celular</th></tr></thead><tbody>${cmds}</tbody></table>` : `<div class="empty">Nenhum ainda.</div>`}
+    <div class="aptype-note">Vários comandos em sequência ficam na fila e o celular executa um por um (Monitor 0.9.0+; versões antigas só pegam o último).</div>
+    ${aux ? `<div style="margin-top:12px"><b>Instalações automáticas (pasta do GitHub)</b></div><table class="aptable" style="margin-top:6px"><tbody>${aux}</tbody></table>` : ""}</div>`;
   box.style.display = "flex";
   box.onclick = e => { if (e.target === box || e.target.id === "appsClose") box.style.display = "none"; };
 }
@@ -1326,9 +1340,24 @@ async function pickKioskApps(id, nome, atual) {
   });
 }
 
+// fila de comandos: config.cmds guarda os ultimos 15 (o app 0.9.0+ executa todos em ordem); config.cmd = ultimo (apps antigos)
+const CMD_NOMES = { update: "Atualizar Monitor", update_old: "Atualizar (desatualizados)", sync: "Sincronizar", reboot: "Reiniciar celular",
+  install_apk: "Instalar app por link", clear_app: "Apagar dados do app", restart_app: "Reiniciar app", app_info: "Ver apps e versões",
+  kiosk_apps: "Apps do quiosque", kiosk_on: "Ligar quiosque", kiosk_off: "Desligar quiosque", kiosk_pause: "Pausar quiosque",
+  pin_lock: "Travar quiosque", pin_unlock: "Destravar quiosque", remote_on: "Acesso remoto: ligar", remote_off: "Acesso remoto: encerrar", config: "Configuração" };
+function pushCmd(cfg, cmd) {
+  const fila = (cfg.cmds || []).filter(c => c && c.id !== cmd.id);
+  if (cfg.cmd && cfg.cmd.id && !fila.some(c => c.id === cfg.cmd.id)) fila.push(cfg.cmd);
+  fila.push(cmd);
+  cfg.cmds = fila.sort((a, b) => Number(a.id) - Number(b.id)).slice(-15);
+  cfg.cmd = cmd;
+  return cfg;
+}
+
 document.addEventListener("change", e => { if (e.target && e.target.id === "apCmdAll") { const v = e.target.value; e.target.value = ""; if (v) sendCmdAll(v); } });
 // comando para todos: grava o mesmo config.cmd em cada aparelho da frota (cada celular executa 1x pelo id)
 async function sendCmdAll(action) {
+  const acao0 = action;
   if (mode !== "live") { alert("Conecte o Supabase para enviar comandos."); return; }
   const vcmp = (a, b) => { const x = String(a).split("."), y = String(b).split("."); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (parseInt(x[i]) || 0) - (parseInt(y[i]) || 0); if (d) return d; } return 0; };
   let alvos = fleet.slice();
@@ -1350,10 +1379,10 @@ async function sendCmdAll(action) {
   else if (action === "pin_lock" || action === "pin_unlock") { extra.kiosk_pin_lock = action === "pin_lock"; base.action = "config"; }
   const nomes = alvos.map(s => s.device_name || s.device_id).join(", ");
   if (!confirm(`Enviar "${action}" para ${alvos.length} celulares?\n\n${nomes}`)) return;
-  const id0 = Date.now(); const now = new Date().toISOString();
+  const id0 = Date.now(); const now = new Date().toISOString(); const label0 = acao0;
   const rows = alvos.map((s, i) => {
     const cur = deviceConfig[s.device_id] || {};
-    const cfg = Object.assign({}, cur, extra, { cmd: Object.assign({}, base, { id: String(id0 + i) }) });
+    const cfg = pushCmd(Object.assign({}, cur, extra), Object.assign({}, base, { id: String(id0 + i), label: label0 }));
     return { device_id: s.device_id, label: s.device_name || cur.label || s.device_id, config: cfg, updated_at: now };
   });
   const { error } = await sb.from("device_config").upsert(rows);
@@ -1395,8 +1424,8 @@ async function sendCmd(id, action) {
   } else if (action === "kiosk_pause") {
     cmd.min = 30;
   } else if (!confirm(`Enviar "${action}" para ${nome}?`)) return;
-  cmd.id = String(Date.now());
-  cfg.cmd = cmd;
+  cmd.id = String(Date.now()); cmd.label = action;
+  pushCmd(cfg, cmd);
   const { error } = await sb.from("device_config").upsert({ device_id: id, label: nome, config: cfg, updated_at: new Date().toISOString() });
   if (error) { alert("Erro ao enviar: " + error.message); return; }
   deviceConfig[id] = cfg;
