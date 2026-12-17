@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.1</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.2</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -1174,7 +1174,7 @@ function renderAparelhos() {
   const body = rows.map(({ s, sig, ver, old }) => {
     const tipo = (cfgOf(s.device_id).device_type || "celular");
     return `<tr>
-      <td>${esc(s.device_name || s.device_id)}</td>
+      <td><a href="#" class="apapps" data-id="${esc(s.device_id)}" title="Ver apps e versões deste celular">${esc(s.device_name || s.device_id)} 📱</a></td>
       <td><select class="aptype" data-id="${esc(s.device_id)}" ${dis}>
         <option value="celular" ${tipo === "tablet" ? "" : "selected"}>Celular</option>
         <option value="tablet" ${tipo === "tablet" ? "selected" : ""}>Tablet</option>
@@ -1219,7 +1219,38 @@ function renderAparelhos() {
     deviceConfig[id] = cfg;
     refresh();   // recarrega: tablet sai dos alertas de carregador (cartões, resumo e feed)
   }));
+  el.querySelectorAll(".apapps").forEach(a => a.addEventListener("click", ev => { ev.preventDefault(); showAppsBox(a.dataset.id); }));
   el.querySelectorAll(".apcmd").forEach(sel => sel.addEventListener("change", () => { const v = sel.value; sel.value = ""; if (v) sendCmd(sel.dataset.id, v); }));
+}
+
+// apps do celular: ultima lista enviada pelo Monitor (evento apps_instalados, 0.8.9+) + resultado dos ultimos comandos de instalar
+async function showAppsBox(id) {
+  const nome = fleet.find(x => x.device_id === id)?.device_name || id;
+  const [r1, r2] = await Promise.all([
+    sb.from("events").select("ts,detail").eq("device_id", id).eq("type", "apps_instalados").order("ts", { ascending: false }).limit(1),
+    sb.from("events").select("ts,type,message").eq("device_id", id).in("type", ["comando_remoto", "app_auxiliar"]).order("ts", { ascending: false }).limit(8)]);
+  if (r1.error) { alert("Erro ao ler: " + r1.error.message); return; }
+  const ev = (r1.data || [])[0];
+  let det = ev && ev.detail; if (typeof det === "string") { try { det = JSON.parse(det); } catch (e) { det = null; } }
+  const apps = (det && det.apps) || [];
+  const linhas = apps.map(x => {
+    const st = !x.installed ? `<span class="pill crit">não instalado${x.error ? " · " + esc(x.error) : ""}</span>`
+      : (x.github_version && !x.optional && x.version !== x.github_version) ? `<span class="pill warn">GitHub tem ${esc(x.github_version)}</span>`
+      : `<span class="pill good">ok</span>`;
+    return `<tr><td>${esc(x.name || x.pkg)}<div class="aptype-note mono">${esc(x.pkg)}</div></td><td class="mono">${esc(x.version || "–")}</td>
+      <td>${x.kiosk ? "✔ liberado" : "–"}</td><td>${x.github_version ? esc(x.github_version) + (x.optional ? " (opcional)" : "") : "–"}</td><td>${st}</td></tr>`;
+  }).join("");
+  const cmds = (r2.data || []).map(e => `<tr><td class="mono">${fmtTime(e.ts)}</td><td>${esc(e.message || "")}</td></tr>`).join("");
+  let box = document.getElementById("appsBox");
+  if (!box) { box = document.createElement("div"); box.id = "appsBox"; box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px"; document.body.appendChild(box); }
+  box.innerHTML = `<div style="background:var(--card,#fff);color:inherit;max-width:900px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Apps do celular · ${esc(nome)}</b><button id="appsClose">Fechar</button></div>
+    <div class="aptype-note">${ev ? "Lista enviada pelo celular em " + fmtTime(ev.ts) : "Este celular ainda não mandou a lista (precisa do Monitor 0.8.9 ou mais novo)."}</div>
+    ${linhas ? `<table class="aptable" style="margin-top:8px"><thead><tr><th>App</th><th>Versão no celular</th><th>No quiosque</th><th>Versão no GitHub</th><th>Situação</th></tr></thead><tbody>${linhas}</tbody></table>` : ""}
+    <div style="margin-top:12px"><b>Últimas instalações por comando</b></div>
+    ${cmds ? `<table class="aptable" style="margin-top:6px"><tbody>${cmds}</tbody></table>` : `<div class="empty">Nenhuma ainda.</div>`}</div>`;
+  box.style.display = "flex";
+  box.onclick = e => { if (e.target === box || e.target.id === "appsClose") box.style.display = "none"; };
 }
 
 // comando remoto: grava config.cmd na linha do aparelho; o app executa 1x por id (ver Commands.java)
