@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.4</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.5</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -330,6 +330,19 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
     <div class="toolbar">
       <span class="meta" id="apMeta"></span>
       <span class="meta" id="apLatest"></span>
+      <select id="apCmdAll" style="margin-left:auto;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:6px 8px">
+        <option value="">📣 Comando para TODOS…</option>
+        <option value="update">Atualizar Monitor (checar atualização)</option>
+        <option value="update_old">Atualizar só os desatualizados</option>
+        <option value="sync">Sincronizar</option>
+        <option value="install_apk">Instalar/atualizar app por link…</option>
+        <option value="kiosk_apps">Apps do quiosque…</option>
+        <option value="kiosk_on">Ligar quiosque</option>
+        <option value="kiosk_off">Desligar quiosque</option>
+        <option value="pin_lock">🔒 Travar quiosque</option>
+        <option value="pin_unlock">🔓 Destravar quiosque</option>
+        <option value="reboot">Reiniciar celular</option>
+      </select>
     </div>
     <div id="apBody"><div class="empty">Carregando…</div></div>
   </section>
@@ -1311,6 +1324,43 @@ async function pickKioskApps(id, nome, atual) {
       fim(sel);
     };
   });
+}
+
+document.addEventListener("change", e => { if (e.target && e.target.id === "apCmdAll") { const v = e.target.value; e.target.value = ""; if (v) sendCmdAll(v); } });
+// comando para todos: grava o mesmo config.cmd em cada aparelho da frota (cada celular executa 1x pelo id)
+async function sendCmdAll(action) {
+  if (mode !== "live") { alert("Conecte o Supabase para enviar comandos."); return; }
+  const vcmp = (a, b) => { const x = String(a).split("."), y = String(b).split("."); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (parseInt(x[i]) || 0) - (parseInt(y[i]) || 0); if (d) return d; } return 0; };
+  let alvos = fleet.slice();
+  if (action === "update_old") {
+    alvos = alvos.filter(s => latestName && (!s.app_version || (/^\d/.test(s.app_version) && vcmp(s.app_version, latestName) < 0)));
+    action = "update";
+  }
+  if (!alvos.length) { alert("Nenhum celular para esse comando."); return; }
+  const base = { action };
+  let extra = {};
+  if (action === "install_apk") {
+    const url = prompt(`Link https do APK para instalar/atualizar em ${alvos.length} celulares:`, "");
+    if (!url) return; base.url = url.trim();
+  } else if (action === "kiosk_apps") {
+    const uniao = [...new Set(alvos.flatMap(s => (deviceConfig[s.device_id] || {}).kiosk_apps || []))];
+    const lista = await pickKioskApps(alvos[0].device_id, `TODOS (${alvos.length})`, uniao);
+    if (lista === null) return; extra.kiosk_apps = lista; base.action = "config";
+  } else if (action === "kiosk_on" || action === "kiosk_off") { extra.kiosk_on = action === "kiosk_on"; base.action = "config"; }
+  else if (action === "pin_lock" || action === "pin_unlock") { extra.kiosk_pin_lock = action === "pin_lock"; base.action = "config"; }
+  const nomes = alvos.map(s => s.device_name || s.device_id).join(", ");
+  if (!confirm(`Enviar "${action}" para ${alvos.length} celulares?\n\n${nomes}`)) return;
+  const id0 = Date.now(); const now = new Date().toISOString();
+  const rows = alvos.map((s, i) => {
+    const cur = deviceConfig[s.device_id] || {};
+    const cfg = Object.assign({}, cur, extra, { cmd: Object.assign({}, base, { id: String(id0 + i) }) });
+    return { device_id: s.device_id, label: s.device_name || cur.label || s.device_id, config: cfg, updated_at: now };
+  });
+  const { error } = await sb.from("device_config").upsert(rows);
+  if (error) { alert("Erro ao enviar: " + error.message); return; }
+  rows.forEach(r => deviceConfig[r.device_id] = r.config);
+  alert(`Enviado para ${rows.length} celulares. Cada um executa em até 1 minuto quando estiver ligado e com internet (desligados executam quando voltarem). Celulares com Monitor antigo (0.6.x) não recebem comandos: esses precisam do instalador.`);
+  renderAparelhos();
 }
 
 async function sendCmd(id, action) {
