@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.2</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.3</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -1139,12 +1139,12 @@ function switchView(v) {
 }
 
 // ------------------------------------------------------------------ aba aparelhos (roster: versão + última comunicação)
-let latestCode = null, latestName = null;
+let latestCode = null, latestName = null, latestApps = [];
 async function fetchLatest() {
   if (latestCode !== null) return;
   try {
     const r = await fetch("app/latest.json", { cache: "no-store" });
-    if (r.ok) { const j = await r.json(); latestCode = j.versionCode ?? null; latestName = j.versionName ?? null; }
+    if (r.ok) { const j = await r.json(); latestCode = j.versionCode ?? null; latestName = j.versionName ?? null; latestApps = j.apps || []; }
   } catch (e) { /* servido fora do Render (artifact/local): segue sem comparar versão */ }
 }
 async function loadAparelhos() {
@@ -1272,6 +1272,46 @@ async function showRemoteLog(id) {
   box.onclick = ev => { if (ev.target === box || ev.target.id === "remoteLogClose") box.style.display = "none"; };
 }
 
+// apps do quiosque: lista com caixinhas (apps conhecidos + pasta do GitHub + o que o celular mandou + o que outros carros usam)
+const KNOWN_APPS = { "br.com.tfleet.apontamentomobile": "Apontamento (BDV)", "br.com.tfleet.trackering": "TFleet Tracker",
+  "br.com.araujoabreu.poolmotorista": "POOL Motorista", "com.carriez.flutter_hbb": "RustDesk", "dev.km.android.chargemeter": "MetCharge",
+  "com.arlosoft.macrodroid": "MacroDroid", "com.tfleet.chainwaytest": "Chainway teste", "com.google.android.apps.maps": "Google Maps",
+  "com.waze": "Waze", "com.whatsapp": "WhatsApp" };
+async function pickKioskApps(id, nome, atual) {
+  const names = Object.assign({}, KNOWN_APPS);
+  latestApps.forEach(a => { if (a.pkg) names[a.pkg] = a.name || names[a.pkg] || a.pkg; });
+  try {
+    const { data } = await sb.from("events").select("detail").eq("device_id", id).eq("type", "apps_instalados").order("ts", { ascending: false }).limit(1);
+    let det = data && data[0] && data[0].detail; if (typeof det === "string") det = JSON.parse(det);
+    ((det && det.apps) || []).forEach(a => { if (a.pkg && (a.installed || !names[a.pkg])) names[a.pkg] = a.name || names[a.pkg] || a.pkg; });
+  } catch (e) { }
+  Object.values(deviceConfig || {}).forEach(c => (c && c.kiosk_apps || []).forEach(p => { if (!names[p]) names[p] = p; }));
+  atual.forEach(p => { if (!names[p]) names[p] = p; });
+  const pkgs = Object.keys(names).sort((a, b) => (atual.includes(b) - atual.includes(a)) || names[a].localeCompare(names[b]));
+  return new Promise(resolve => {
+    let box = document.getElementById("kioskBox");
+    if (!box) { box = document.createElement("div"); box.id = "kioskBox"; box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px"; document.body.appendChild(box); }
+    box.innerHTML = `<div style="background:var(--card,#fff);color:inherit;max-width:520px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:16px">
+      <b>Apps liberados no quiosque · ${esc(nome)}</b>
+      <div class="aptype-note">Marque os apps que aparecem na tela do celular.</div>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px">${pkgs.map(p => `<label style="display:flex;gap:10px;align-items:center;cursor:pointer">
+        <input type="checkbox" value="${esc(p)}" ${atual.includes(p) ? "checked" : ""} style="width:18px;height:18px">
+        <span>${esc(names[p])}<div class="aptype-note mono" style="margin-top:0">${esc(p)}</div></span></label>`).join("")}</div>
+      <div style="margin-top:12px"><input id="kioskOutro" placeholder="Outro app (pacote, opcional)" style="width:100%"></div>
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px"><button id="kioskCancel">Cancelar</button><button id="kioskOk"><b>Salvar e enviar</b></button></div></div>`;
+    box.style.display = "flex";
+    const fim = v => { box.style.display = "none"; resolve(v); };
+    box.querySelector("#kioskCancel").onclick = () => fim(null);
+    box.onclick = e => { if (e.target === box) fim(null); };
+    box.querySelector("#kioskOk").onclick = () => {
+      const sel = [...box.querySelectorAll("input[type=checkbox]:checked")].map(x => x.value);
+      const outro = box.querySelector("#kioskOutro").value.trim();
+      if (outro && !sel.includes(outro)) sel.push(outro);
+      fim(sel);
+    };
+  });
+}
+
 async function sendCmd(id, action) {
   if (action === "remote_log") return showRemoteLog(id);
   const nome = fleet.find(x => x.device_id === id)?.device_name || id;
@@ -1291,10 +1331,9 @@ async function sendCmd(id, action) {
     if (!url) return;
     cmd.url = url.trim();
   } else if (action === "kiosk_apps") {
-    const atual = (cur.kiosk_apps || []).join(", ");
-    const txt = prompt(`Apps liberados no quiosque de ${nome} (pacotes separados por vírgula):`, atual);
-    if (txt === null) return;
-    cfg.kiosk_apps = txt.split(",").map(x => x.trim()).filter(Boolean); cmd.action = "config";
+    const lista = await pickKioskApps(id, nome, cur.kiosk_apps || []);
+    if (lista === null) return;
+    cfg.kiosk_apps = lista; cmd.action = "config";
   } else if (action === "kiosk_on" || action === "kiosk_off") {
     if (!confirm(`${action === "kiosk_on" ? "LIGAR" : "Desligar"} o quiosque em ${nome}?`)) return;
     cfg.kiosk_on = action === "kiosk_on"; cmd.action = "config";
