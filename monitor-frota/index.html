@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.6</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.7</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -1199,6 +1199,7 @@ function renderAparelhos() {
       <td><select class="apcmd" data-id="${esc(s.device_id)}" ${dis} title="Comando remoto (o celular executa em até 1 min; precisa ser Device Owner)">
         <option value="">${cfgOf(s.device_id).kiosk_on ? "🔒 quiosque" : "—"}${cfgOf(s.device_id).kiosk_pin_lock ? " · TRAVADO" : ""} · comando…</option>
         <option value="restart_app">Reiniciar um app travado…</option>
+        <option value="bt_forget">Bluetooth: escolher o leitor e esquecer os outros…</option>
         <option value="clear_app">Limpar dados de um app…</option>
         <option value="install_apk">Instalar/atualizar app por link…</option>
         <option value="app_info">Ver apps e versões</option>
@@ -1344,7 +1345,7 @@ async function pickKioskApps(id, nome, atual) {
 const CMD_NOMES = { update: "Atualizar Monitor", update_old: "Atualizar (desatualizados)", sync: "Sincronizar", reboot: "Reiniciar celular",
   install_apk: "Instalar app por link", clear_app: "Apagar dados do app", restart_app: "Reiniciar app", app_info: "Ver apps e versões",
   kiosk_apps: "Apps do quiosque", kiosk_on: "Ligar quiosque", kiosk_off: "Desligar quiosque", kiosk_pause: "Pausar quiosque",
-  pin_lock: "Travar quiosque", pin_unlock: "Destravar quiosque", remote_on: "Acesso remoto: ligar", remote_off: "Acesso remoto: encerrar", config: "Configuração" };
+  pin_lock: "Travar quiosque", bt_forget: "Bluetooth: esquecer menos o leitor", pin_unlock: "Destravar quiosque", remote_on: "Acesso remoto: ligar", remote_off: "Acesso remoto: encerrar", config: "Configuração" };
 function pushCmd(cfg, cmd) {
   const fila = (cfg.cmds || []).filter(c => c && c.id !== cmd.id);
   if (cfg.cmd && cfg.cmd.id && !fila.some(c => c.id === cfg.cmd.id)) fila.push(cfg.cmd);
@@ -1392,6 +1393,37 @@ async function sendCmdAll(action) {
   renderAparelhos();
 }
 
+// Bluetooth: lista os pareados (v_last_sample.bt_bonded) e o usuario marca qual e o leitor; o resto e esquecido (Monitor 0.9.3+)
+function parseBonded(txt) {
+  return String(txt || "").split(" | ").map(t => { const m = t.match(/^(.*) \(([0-9A-Fa-f:]{17})\)/); return m ? { nome: m[1], mac: m[2].toUpperCase(), info: t.slice(m[0].length).replace(/^\s*—\s*/, "") } : null; }).filter(Boolean);
+}
+function pickBtLeitor(id, nome, atual) {
+  const s = fleet.find(x => x.device_id === id) || {};
+  const devs = parseBonded(s.bt_bonded);
+  if (!devs.length) { alert(`${nome} não informou aparelhos Bluetooth pareados.`); return Promise.resolve(null); }
+  const marc = d => atual.length ? atual.includes(d.mac) : (s.bt_connected || "").toUpperCase().includes(d.mac);
+  return new Promise(resolve => {
+    let box = document.getElementById("btBox");
+    if (!box) { box = document.createElement("div"); box.id = "btBox"; box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px"; document.body.appendChild(box); }
+    box.innerHTML = `<div style="background:var(--panel);color:var(--ink);border:1px solid var(--line);max-width:620px;width:100%;max-height:85vh;overflow:auto;border-radius:12px;padding:16px">
+      <b>Bluetooth · ${esc(nome)}</b>
+      <div class="aptype-note">Marque qual é o leitor. Os aparelhos sem marca serão esquecidos (despareados) no celular. Conectado agora: ${esc(s.bt_connected || "nenhum")}.</div>
+      <div style="margin-top:10px">${devs.map((d, i) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-mac="${esc(d.mac)}" ${marc(d) ? "checked" : ""}><span><b>${esc(d.nome || "(sem nome)")}</b> <span class="mono">${esc(d.mac)}</span><div class="aptype-note">${esc(d.info)}</div></span></label>`).join("")}</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="btCancel">Cancelar</button><button id="btOk">Esquecer os não marcados</button></div></div>`;
+    box.style.display = "flex";
+    const fim = v => { box.style.display = "none"; resolve(v); };
+    box.querySelector("#btCancel").onclick = () => fim(null);
+    box.querySelector("#btOk").onclick = () => {
+      const keep = [...box.querySelectorAll("input[data-mac]")].filter(x => x.checked).map(x => x.dataset.mac);
+      if (!keep.length) { alert("Marque pelo menos o leitor."); return; }
+      const sai = devs.filter(d => !keep.includes(d.mac)).map(d => d.nome || d.mac);
+      if (!sai.length) { alert("Todos estão marcados: nada para esquecer."); return; }
+      if (!confirm(`Esquecer em ${nome}:\n- ${sai.join("\n- ")}\n\nPrecisa do Monitor 0.9.3 ou mais novo.`)) return;
+      fim(keep);
+    };
+  });
+}
+
 async function sendCmd(id, action) {
   if (action === "remote_log") return showRemoteLog(id);
   const nome = fleet.find(x => x.device_id === id)?.device_name || id;
@@ -1421,6 +1453,10 @@ async function sendCmd(id, action) {
     const trava = action === "pin_lock";
     if (!confirm(trava ? `TRAVAR a saída por senha em ${nome}? O código no celular deixa de funcionar até você liberar aqui.` : `Liberar a saída por senha em ${nome}?`)) return;
     cfg.kiosk_pin_lock = trava; cmd.action = "config";
+  } else if (action === "bt_forget") {
+    const keep = await pickBtLeitor(id, nome, cur.bt_leitor || []);
+    if (keep === null) return;
+    cfg.bt_leitor = keep; cmd.keep = keep;
   } else if (action === "kiosk_pause") {
     cmd.min = 30;
   } else if (!confirm(`Enviar "${action}" para ${nome}?`)) return;
