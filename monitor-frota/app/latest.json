@@ -1,8 +1,8 @@
 {
-  "versionCode": 37,
-  "versionName": "0.9.1",
+  "versionCode": 39,
+  "versionName": "0.9.3",
   "url": "https://raw.githubusercontent.com/zael20/painel-mes-tfleet-bdv/main/monitor-frota/app/monitor-frota.apk",
-  "notes": "Brilho por horário (central) e tela ligada em rota (viagem aberta ou carro andando).",
+  "notes": "Comandos: Bluetooth esquecer menos o leitor escolhido no painel; lista de apps e esconder/mostrar apps.",
   "apps": [
     {
       "pkg": "br.com.tfleet.apontamentomobile",
