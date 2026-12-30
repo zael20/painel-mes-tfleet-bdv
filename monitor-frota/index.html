@@ -261,7 +261,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Monitor Frota <span class="buildtag">painel v0.7.7</span></h1>
+      <h1>Monitor Frota <span class="buildtag">painel v0.7.8</span></h1>
       <div class="meta" id="meta">Carregando…</div>
     </div>
     <div class="actions">
@@ -277,6 +277,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
     <button class="tab" type="button" data-view="eventos" aria-pressed="false">Eventos</button>
     <button class="tab" type="button" data-view="diag" aria-pressed="false">Diagnóstico</button>
     <button class="tab" type="button" data-view="roteador" aria-pressed="false">Uso no roteador</button>
+    <button class="tab" type="button" data-view="hist" aria-pressed="false">Histórico</button>
     <button class="tab" type="button" data-view="config" aria-pressed="false">Configurações</button>
   </nav>
 
@@ -358,6 +359,22 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6p
       <span class="meta" id="diagMeta"></span>
     </div>
     <div id="diagBody"><div class="empty">Abra a aba para analisar.</div></div>
+  </section>
+
+  <section id="viewHist" hidden>
+    <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+      <span class="label">Mês</span><input type="month" id="hsMes">
+      <select id="hsCat"><option value="">Todas as categorias</option><option>Bluetooth / som</option><option>Roteador / dados</option><option>Quiosque</option><option>Comando do painel</option><option>Outros</option></select>
+      <select id="hsCarro"><option value="">Todos os carros</option></select>
+      <input id="hsMot" placeholder="Motorista (parte do nome)" style="min-width:200px">
+      <label><input type="checkbox" id="hsViagem"> só em viagem</label>
+      <button id="hsCsv" type="button">Baixar Excel (CSV)</button>
+      <span class="meta" id="hsMeta"></span>
+    </div>
+    <div class="aptype-note">Tudo o que o Monitor registrou no mês: aparelhos Bluetooth pareados e removidos, música, roteador ligado e consumo, quiosque e comandos enviados. O motorista vem da viagem aberta no carro naquela hora (TFleet). "Fora de viagem" mostra o último motorista do carro nas 14 h anteriores.</div>
+    <div class="evgrid" id="hsSummary" style="margin-top:10px"></div>
+    <div id="hsCarros" style="margin-top:12px"></div>
+    <div id="hsBody" style="margin-top:12px"><div class="empty">Carregando…</div></div>
   </section>
 
   <section id="viewRoteador" hidden>
@@ -1144,12 +1161,75 @@ function switchView(v) {
   $("#viewDiag").hidden = v !== "diag";
   $("#viewConfig").hidden = v !== "config";
   $("#viewRoteador").hidden = v !== "roteador";
+  $("#viewHist").hidden = v !== "hist";
+  if (v === "hist") loadHist();
   if (v === "aparelhos") loadAparelhos();
   if (v === "eventos") loadEventos();
   if (v === "diag") loadDiag();
   if (v === "config") renderConfig();
   if (v === "roteador") { renderRoteadorCfg(); loadRoteador(); }
 }
+
+
+// ------------------------------------------------------------------ aba histórico (RPC monitor_historico: eventos + motorista da viagem)
+let hsData = [], hsMesLido = "";
+const HS_CATS = ["Bluetooth / som", "Roteador / dados", "Quiosque", "Comando do painel", "Outros"];
+async function loadHist() {
+  const inp = $("#hsMes");
+  if (!inp.value) { const d = new Date(new Date().toLocaleString("en-US", { timeZone: TZ })); inp.value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
+  if (mode !== "live") { $("#hsBody").innerHTML = `<div class="empty">Conecte o Supabase para ver o histórico.</div>`; return; }
+  if (hsMesLido === inp.value) { renderHist(); return; }
+  const [y, m] = inp.value.split("-").map(Number);
+  const de = `${inp.value}-01`, ate = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  $("#hsBody").innerHTML = `<div class="empty">Carregando ${esc(inp.value)}…</div>`;
+  const out = [];
+  for (let i = 0; i < 50; i++) {
+    const { data, error } = await sb.rpc("monitor_historico", { p_de: de, p_ate: ate }).range(i * 1000, i * 1000 + 999);
+    if (error) { $("#hsBody").innerHTML = `<div class="empty">Erro ao ler: ${esc(error.message)}</div>`; return; }
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  hsData = out; hsMesLido = inp.value;
+  const carros = [...new Set(hsData.map(r => r.carro))].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+  const sel = $("#hsCarro"), cur = sel.value;
+  sel.innerHTML = `<option value="">Todos os carros</option>` + carros.map(c => `<option ${c === cur ? "selected" : ""}>${esc(c)}</option>`).join("");
+  renderHist();
+}
+function hsFiltrado() {
+  const cat = $("#hsCat").value, car = $("#hsCarro").value, mot = $("#hsMot").value.trim().toUpperCase(), viag = $("#hsViagem").checked;
+  return hsData.filter(r => (!cat || r.categoria === cat) && (!car || r.carro === car) && (!mot || String(r.motorista || "").toUpperCase().includes(mot)) && (!viag || r.em_viagem));
+}
+function renderHist() {
+  const rows = hsFiltrado();
+  $("#hsMeta").textContent = `${rows.length} registros`;
+  const n = c => rows.filter(r => r.categoria === c).length;
+  $("#hsSummary").innerHTML = HS_CATS.map(c => `<div class="evcard" data-cat="${esc(c)}" style="cursor:pointer;${$("#hsCat").value === c ? "outline:2px solid var(--accent, #4c8dff)" : ""}"><span class="n">${n(c)}</span><span class="lbl">${esc(c)}</span></div>`).join("");
+  $("#hsSummary").querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { $("#hsCat").value = $("#hsCat").value === b.dataset.cat ? "" : b.dataset.cat; renderHist(); });
+  // resumo por carro
+  const por = {};
+  rows.forEach(r => { const o = por[r.carro] = por[r.carro] || { carro: r.carro, pareou: 0, removeu: 0, musica: 0, rot: 0, rotmb: 0, quiosque: 0, cmd: 0, mots: new Set() };
+    if (r.tipo === "bt_pareado") o.pareou++; if (r.tipo === "bt_despareado") o.removeu++; if (r.tipo === "musica_tocando") o.musica++;
+    if (r.tipo === "hotspot_ligado") o.rot++; if (r.roteador_mb) o.rotmb += Number(r.roteador_mb);
+    if (r.categoria === "Quiosque") o.quiosque++; if (r.categoria === "Comando do painel") o.cmd++;
+    if (r.em_viagem) o.mots.add(r.motorista); });
+  const lst = Object.values(por).sort((a, b) => String(a.carro).localeCompare(String(b.carro), undefined, { numeric: true }));
+  $("#hsCarros").innerHTML = lst.length ? `<b>Resumo por carro</b><table class="aptable" style="margin-top:6px"><thead><tr><th>Carro</th><th>Bluetooth novo pareado</th><th>Bluetooth removido</th><th>Música tocando</th><th>Roteador ligado</th><th>Roteador MB</th><th>Quiosque</th><th>Comandos</th><th>Motoristas envolvidos</th></tr></thead><tbody>${lst.map(o => `<tr data-car="${esc(o.carro)}" style="cursor:pointer"><td><b>${esc(o.carro)}</b></td><td class="num ${o.pareou ? "bad" : ""}">${o.pareou}</td><td class="num">${o.removeu}</td><td class="num ${o.musica ? "bad" : ""}">${o.musica}</td><td class="num ${o.rot ? "bad" : ""}">${o.rot}</td><td class="num">${o.rotmb ? o.rotmb.toFixed(1) : "–"}</td><td class="num">${o.quiosque}</td><td class="num">${o.cmd}</td><td>${esc([...o.mots].join(", ") || "–")}</td></tr>`).join("")}</tbody></table>` : "";
+  $("#hsCarros").querySelectorAll("[data-car]").forEach(tr => tr.onclick = () => { $("#hsCarro").value = $("#hsCarro").value === tr.dataset.car ? "" : tr.dataset.car; renderHist(); });
+  const det = rows.slice(0, 1500);
+  $("#hsBody").innerHTML = rows.length ? `<b>Registros</b>${rows.length > det.length ? ` <span class="meta">(mostrando ${det.length}; o CSV tem todos)</span>` : ""}<table class="aptable" style="margin-top:6px"><thead><tr><th>Quando</th><th>Carro</th><th>Categoria</th><th>O que aconteceu</th><th>Motorista</th><th>Linha</th></tr></thead><tbody>${det.map(r => `<tr><td class="mono">${fmtTime(r.ts)}</td><td>${esc(r.carro)}</td><td>${esc(r.categoria)}</td><td>${esc(r.descricao)}</td><td>${esc(r.motorista || "–")}</td><td>${esc(r.linha || "–")}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nada registrado com esses filtros.</div>`;
+}
+function hsCsv() {
+  const rows = hsFiltrado();
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lin = [["Quando", "Carro", "Categoria", "Tipo", "O que aconteceu", "Motorista", "Linha", "Em viagem", "Roteador MB", "Celular MB"].map(q).join(";")]
+    .concat(rows.map(r => [fmtTime(r.ts), r.carro, r.categoria, r.tipo, r.descricao, r.motorista, r.linha, r.em_viagem ? "sim" : "não", r.roteador_mb ?? "", r.celular_mb ?? ""].map(q).join(";")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + lin.join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  a.download = `historico-monitor-${$("#hsMes").value}.csv`; a.click();
+}
+document.addEventListener("change", e => { if (!e.target) return; if (e.target.id === "hsMes") loadHist(); else if (["hsCat", "hsCarro", "hsViagem"].includes(e.target.id)) renderHist(); });
+document.addEventListener("input", e => { if (e.target && e.target.id === "hsMot") renderHist(); });
+document.addEventListener("click", e => { if (e.target && e.target.id === "hsCsv") hsCsv(); });
 
 // ------------------------------------------------------------------ aba aparelhos (roster: versão + última comunicação)
 let latestCode = null, latestName = null, latestApps = [];
