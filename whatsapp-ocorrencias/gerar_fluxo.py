@@ -114,7 +114,10 @@ SYS = ("Voce analisa mensagens de um grupo de WhatsApp onde motoristas e a equip
 "falha; baixa = informativo.\n"
 "problema = frase curta e objetiva em portugues (ate 120 caracteres), sem nome de pessoa.\n"
 "confianca = 0 a 1, o quanto voce tem certeza da acao e do onibus.\n"
-"transcricao = se houver audio, video ou imagem, transcreva ou descreva o conteudo em ate 500 caracteres; senao vazio.\n"
+"transcricao = se houver audio, video ou imagem, transcreva ou descreva o conteudo em ate 500 caracteres; senao vazio. Na descricao de foto/video diga SEMPRE o estado do suporte (com ou sem celular, inteiro ou quebrado), da tela, do cabo/conector e do leitor, se aparecerem.\n"
+"FOTO OU VIDEO SEM EXPLICACAO (so a midia, ou so o numero do carro, ou algo circulado/destacado): o motorista esta RELATANDO um "
+"problema, nao ignore. Compare com o GUIA DE FOTOS e use a categoria e o problema do item que bater; se nenhum bater, "
+"acao nova, categoria outro, problema = o que aparece de errado na foto. So ignore foto que claramente nao tem relacao com o celular do onibus.\n"
 "Responda somente o JSON pedido.")
 
 MONTAR = r"""// Junta a mensagem nova, o contexto do grupo e a midia num pedido para o Gemini.
@@ -129,10 +132,11 @@ const hora = iso => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/B
 const anteriores = (ctx.mensagens || []).filter(x => x.texto).map(x => `[${hora(x.ts)}] ${x.autor_nome || '?'}: ${x.texto}${x.ocorrencia_id ? ` (ocorrencia ${x.ocorrencia_id})` : ''}`).join('\n') || '(nenhuma)';
 const abertas = (ctx.abertas || []).map(o => `#${o.id} | onibus ${o.tag || 'SEM NUMERO'} | ${o.categoria} | ${o.problema} | ${o.status}`).join('\n') || '(nenhuma)';
 const frota = (ctx.frota || []).join(', ') || '(lista indisponivel)';
+const guia = (ctx.guia_fotos || []).map(g => `- ${g.sinal} => categoria ${g.categoria}, problema "${g.problema}", urgencia ${g.urgencia}`).join('\n') || '(nenhum)';
 const nova = `[${hora(prep.msg.ts)}] ${prep.msg.autor_nome || '?'} (${prep.msg.tipo}): ${prep.msg.texto || '(sem texto)'}` +
   (prep.msg.quoted_texto ? `\n(respondendo a mensagem: "${prep.msg.quoted_texto}")` : '');
 
-const parts = [{ text: `FROTA (numeros de carro que existem):\n${frota}\n\nOCORRENCIAS ABERTAS:\n${abertas}\n\nMENSAGENS ANTERIORES DO GRUPO (ultimas 2 horas):\n${anteriores}\n\nMENSAGEM NOVA:\n${nova}${midia && midia.b64 ? '\n(a midia desta mensagem vai anexada)' : ''}` }];
+const parts = [{ text: `FROTA (numeros de carro que existem):\n${frota}\n\nGUIA DE FOTOS (defeitos que aparecem nas fotos dos motoristas):\n${guia}\n\nOCORRENCIAS ABERTAS:\n${abertas}\n\nMENSAGENS ANTERIORES DO GRUPO (ultimas 2 horas):\n${anteriores}\n\nMENSAGEM NOVA:\n${nova}${midia && midia.b64 ? '\n(a midia desta mensagem vai anexada)' : ''}` }];
 if (midia && midia.b64 && midia.bytes <= 18 * 1024 * 1024) parts.push({ inline_data: { mime_type: midia.mime, data: midia.b64 } });
 
 const SYS = __SYS__;
